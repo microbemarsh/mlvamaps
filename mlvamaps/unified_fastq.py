@@ -55,6 +55,7 @@ def run_unified_fastq_inference(
     keep_alignments: bool = False,
     round_tolerance: float = 0.25,
     contexts: list[CandidateContext] | None = None,
+    landmarks=None,
     recruited_fragments: dict | None = None,
     primer_assignments: list[Assignment] | None = None,
     rescue_reads: list | None = None,
@@ -137,6 +138,7 @@ def run_unified_fastq_inference(
                 insert_mean, insert_sd, _ = insert_calibration
         evidence = extract_short_read_evidence(
             inference_alignments, contexts, loci, round_tolerance=round_tolerance,
+            max_primer_mismatches=max_primer_mismatches,
             recruited_fragments=recruited_fragments,
             insert_mean=insert_mean, insert_sd=insert_sd,
         )
@@ -149,6 +151,7 @@ def run_unified_fastq_inference(
         locus_group_rows = infer_locus_groups(
             alignments, contexts, loci, ambiguous_assignments, sample_id, thresholds,
             unmapped_mates=unmapped_mates, round_tolerance=round_tolerance,
+            max_primer_mismatches=max_primer_mismatches,
             insert_mean=insert_mean, insert_sd=insert_sd,
         )
     else:
@@ -157,7 +160,7 @@ def run_unified_fastq_inference(
         owners = {(locus, name) for locus, pool in pools.items() for name in pool}
         inference_alignments = [row for row in alignments if (row.locus_id, row.molecule_id) in owners]
         evidence = extract_long_read_evidence(inference_alignments, contexts, loci, technology,
-            round_tolerance=round_tolerance, limits=thresholds)
+            round_tolerance=round_tolerance, limits=thresholds, max_primer_mismatches=max_primer_mismatches)
         if rescue_reads is not None:
             from .in_silico_pcr import read_pcr_results, run_in_silico_pcr_loci
             from .locus_assignment import assignments_from_pcr
@@ -205,6 +208,7 @@ def run_unified_fastq_inference(
                 assignment.oriented_sequence, by_locus[assignment.assigned_locus],
                 assignment.oriented_quality, source="primer_recovery",
                 round_tolerance=round_tolerance,
+                max_primer_mismatches=max_primer_mismatches,
             )
             if measurement.called_allele is not None and measurement.status == "FULL_PRODUCT":
                 molecule = normalize_read_id(assignment.read_id)[0]
@@ -253,6 +257,7 @@ def run_unified_fastq_inference(
             require_measurement=bool(database_path),
             sample_mode=sample_mode,
             allow_assembly=not short_no_assembly,
+            max_primer_mismatches=max_primer_mismatches,
         )
         fragment_paths["short_read_diagnostics"] = outdir / "short_read_diagnostics.tsv"
         if keep_alignments:
@@ -311,6 +316,10 @@ def run_unified_fastq_inference(
             present = present_by_locus[call["locus"]]
             call.update(update, presence_support=len(present | rescued), prior_only=False)
     finalize_repeat_count_calls(calls, evidence, loci, contexts, thresholds, round_tolerance=round_tolerance)
+    if landmarks is not None:
+        from .landmark_call import apply_call_landmarks
+        fragment_paths["landmark_distances"] = apply_call_landmarks(
+            calls, loci, contexts if database_path else [], landmarks, outdir, round_tolerance)
     inferred_at = perf_counter()
     if "short_read_diagnostics" in fragment_paths:
         for diagnostic, call in zip(diagnostics, calls):
@@ -321,7 +330,8 @@ def run_unified_fastq_inference(
     common_calls = outdir / "common_locus_calls.tsv"
     evidence_path = outdir / "molecule_candidate_evidence.tsv"
     from .evidence_reporting import write_evidence_reports
-    supplemental_paths = write_evidence_reports(calls, evidence, loci, outdir, thresholds)
+    supplemental_paths = write_evidence_reports(calls, evidence, loci, outdir, thresholds,
+        round_tolerance=round_tolerance, max_primer_mismatches=max_primer_mismatches)
     if technology == "illumina":
         supplemental_paths["joint_pair_diagnostics"] = outdir / "joint_pair_diagnostics.tsv"
         pair_fields = ["sample", "locus", *sorted({field for row in pair_rescue_rows for field in row} - {"sample", "locus"})]
@@ -348,6 +358,8 @@ def run_unified_fastq_inference(
     for tier in (1, 2, 3):
         performance.append({"metric": f"tier_{tier}_locus_fraction", "value": sum(
             call.get("inference_tier") == tier for call in calls) / max(1, len(calls))})
+    if landmarks is not None:
+        performance.extend({"metric": key, "value": value} for key, value in landmarks.metrics.items())
     write_tsv(performance, supplemental_paths["fastq_performance"], ["metric", "value"])
     write_tsv(calls, common_calls, COMMON_LOCUS_CALL_FIELDS)
     write_tsv(

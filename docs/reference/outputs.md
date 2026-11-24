@@ -203,7 +203,20 @@ eligible prior, the diagnostic prediction is also blank.
 
 ### Complete FASTQ predictions and confidence
 
-The shared finalizer runs after reconstruction and inference. Its priority is:
+FASTQ runs write `landmark_distances.tsv` with physical distances in bases,
+reference nonrepeat calibration, direct and conditional allele values, and
+replicated lower bounds. A calibrated direct span can supply the primary count.
+The default minimum is three fragments. Conditional chains alone fill the
+diagnostic prediction. Graph conflicts withhold a single count.
+`read_end_span_molecules` counts fragments that located both boundaries using
+a read-end junction. `read_end_sequence_disagreement` means the spanning
+sequences differed and full flank words alone had insufficient support.
+With physical fragment limits, `opposite_flank_pairs`, `fragment_tract_low_bp`,
+`fragment_tract_high_bp` and `fragment_range_status` describe the feasible
+interval. `calibrated_fragment_range_count` records a replicated singleton
+on the panel allele scale. A selected prediction has genotype status
+`CONDITIONAL_FRAGMENT_RANGE` and a blank fingerprint entry.
+The fallback finalizer considers
 joint direct measurements, conflicting measured candidates, calibrated paired
 lengths, repeat-spanning alignments, partial-repeat bounds, reference-conditioned
 alignments, then a locus-specific prior. It retains the selected number as a
@@ -240,6 +253,8 @@ MYOGA locus exports. Existing aliases such as `called_repeat_count` and
 
 | Field | Meaning |
 | --- | --- |
+| `landmark_status`, `landmark_direct_molecules` | Graph outcome and count of fragments measuring both boundaries on one read. |
+| `landmark_conditional_repeat`, `landmark_repeat_lower_bound` | Conditional allele and lower bound on the calibrated panel scale, when available. |
 | `repeat_count`, `repeat_count_raw` | Accepted count and underlying raw value; both are blank when withheld. |
 | `predicted_repeat_count`, `predicted_repeat_count_raw` | Diagnostic candidate and raw value retained even when rejected; blank if no prediction is available. Never substitute these fields into fingerprints or distances. |
 | `call_accepted`, `call_rejection_reason` | Boolean acceptance decision and explanation when a count is withheld. |

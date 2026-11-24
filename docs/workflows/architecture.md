@@ -1,11 +1,10 @@
 # Workflow architecture
 
-mlvamaps has one database-construction workflow and two calling entry paths:
-assembly FASTA and sequencing FASTQ. Both calling paths produce compatible
-locus calls, fingerprints, profile matches, and reports, but they preserve the
-different evidence available from assembled contigs and individual molecules.
+`mlvamaps call` sizes FASTQ loci from supported landmark spans and other
+molecule evidence. Assembly FASTA inputs use primer-bounded product sizing.
+Both paths produce per-locus calls, fingerprints, profile matches and reports.
 
-![Alignment-based workflow from reference construction to sample classification](../../figures/software_workflow/mlvamaps_workflow.png)
+![Reference database construction, landmark-based FASTQ calling, assembly product sizing and reference classification](../../figures/software_workflow/mlvamaps_workflow.png)
 
 [SVG](../../figures/software_workflow/mlvamaps_workflow.svg) · [PDF](../../figures/software_workflow/mlvamaps_workflow.pdf)
 
@@ -30,6 +29,29 @@ finalization.
 
 Local-assembly `build-reference` input already represents one complete cohort,
 so it proceeds directly from extraction to one finalization.
+
+## Landmark sizing in the FASTQ path
+
+The caller builds a sample-wide index of boundary and interruption landmarks
+using the panel and observed reference products. The accumulator consumes
+quality-passing fragments during filtered FASTQ preparation. A block lookup
+identifies candidate words for full verification, and a bounded cache groups
+identical sequences while preserving the number of contributing fragments.
+`fastq_performance.tsv` records scans and reuse. Mapping and reconstruction
+have their own runtime and memory costs.
+
+An accepted direct span requires replicated within-read measurements and a
+consistent reference nonrepeat length for panel calibration. A graph conflict
+or a replicated lower bound above a proposed count can veto that count.
+The short-read index also includes unique words spanning a flank–repeat
+junction. A count that depends on these read-end matches requires agreement
+across the observed spanning sequences. In paired isolate mode, optional
+physical fragment limits give a separate interval for unspanned tracts.
+Supported molecule or reconstructed-product calls provide a fallback where
+landmark sizing is unresolved. A chain alone supplies a conditional estimate
+and a partial read can support a lower bound. The graph, physical lengths and
+calibrated values appear together in `landmark_distances.tsv`.
+[Landmark method and validation](landmark-distances.md)
 
 ## Shared observed-reference mapping
 

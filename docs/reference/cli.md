@@ -4,6 +4,12 @@ Run `mlvamaps call --help` for essential options, or `mlvamaps call --advanced`
 for the complete parser-generated reference. Advanced options remain usable
 without the `--advanced` flag.
 
+FASTQ inputs to `mlvamaps call` select landmark sizing automatically. The
+minimum direct span support follows `--min-depth` for long reads and
+`--short-min-informative-molecules` for Illumina, with a minimum of two
+distinct molecules for a landmark decision. The default in both workflows
+is three. [Landmark evidence and runtime](../workflows/landmark-distances.md)
+
 ## Completed-results MYOGA export
 
 ```bash
@@ -96,6 +102,7 @@ model and [migration](../workflows/emu-migration.md) for removed options.
 | `--short-confidence-threshold` | `0.8` | Minimum normalized candidate score for a call. |
 | `--short-insert-mean BP` | Unset | Independently calibrated library fragment-length mean; requires `--short-insert-sd`. |
 | `--short-insert-sd BP` | Unset | Library fragment-length standard deviation. Enables labelled opposite-flank pair estimates when direct measurements are unavailable. |
+| `--short-fragment-bounds MIN_BP MAX_BP` | Unset | Intersects physical fragment-length limits for paired isolate reads with intact 5′ ends. Both limits must apply to every fragment. A replicated singleton can supply a diagnostic prediction. |
 
 Separate mates are supported. Interleaved data are not guessed or accepted.
 Directory discovery is non-recursive, uses the shared prefix as `sample_id`,

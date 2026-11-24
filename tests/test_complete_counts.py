@@ -221,11 +221,12 @@ def test_challenge_completion_export_agreement_and_determinism(tmp_path, layout,
             assert row["called_repeat_count"] == calls[row["locus_id"]]["repeat_count"]
             assert float(row["predicted_repeat_count"]) == float(calls[row["locus_id"]]["predicted_repeat_count"])
         assert float(calls["long_array"]["predicted_repeat_count"]) == 400
-        # This long-array fixture was already ambiguous: twelve matching
-        # measurements give model support below the configured call threshold.
+        # Twelve direct spans measure the long array independently of the
+        # likelihood grid's support for the corresponding allele.
         assert float(calls["long_array"]["model_support"]) < InferenceThresholds().minimum_probability
-        assert calls["long_array"]["repeat_count"] == ""
-        assert calls["long_array"]["call_accepted"] == "False"
+        assert calls["long_array"]["repeat_count"] == "400"
+        assert calls["long_array"]["call_accepted"] == "True"
+        assert calls["long_array"]["estimate_source"] == "landmark_direct_span"
     fingerprint = read("mlva_fingerprint.tsv")[0]
     assert all(fingerprint[locus] == call["repeat_count"] for locus, call in calls.items())
     for locus in ("absent", "zero_coverage"):

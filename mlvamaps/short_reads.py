@@ -194,6 +194,8 @@ def run_short_read_call(
     inference_limits=None,
     min_mixture_fraction: float = 0.2,
     min_secondary_reads: int = 2,
+    short_fragment_bounds: tuple[int, int] | None = None,
+    max_primer_mismatches: int = 2,
 ) -> dict[str, Path]:
     """Call Illumina data with competitive minimap2 candidate mapping."""
     from .short_read_mapping import run_mapping_short_read_call
@@ -217,7 +219,9 @@ def run_short_read_call(
         missing_locus_penalty=missing_locus_penalty,
         classification_repeat_scale=classification_repeat_scale,
         assembly_round_tolerance=assembly_round_tolerance,
+        max_primer_mismatches=max_primer_mismatches,
         short_insert_mean=short_insert_mean, short_insert_sd=short_insert_sd,
+        short_fragment_bounds=short_fragment_bounds,
         short_no_assembly=short_no_assembly,
         inference_limits=inference_limits,
         min_mixture_fraction=min_mixture_fraction, min_secondary_reads=min_secondary_reads,

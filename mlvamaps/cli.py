@@ -293,6 +293,12 @@ def _resolve_call_args(parser: argparse.ArgumentParser, args: argparse.Namespace
         parser.error("--short-reads requires -i DIRECTORY, not -i sr")
     if not args.short_read_mode and (args.reads1 or args.reads2):
         parser.error("--fq1/--fq2 require the short-read selector: -i sr")
+    if args.short_fragment_bounds is not None:
+        if (not (args.short_read_mode or args.manifest) or args.sample_mode != "isolate"
+                or (args.reads1 and not args.reads2)):
+            parser.error("--short-fragment-bounds requires paired short reads and --sample-mode isolate")
+        if args.short_fragment_bounds[0] > args.short_fragment_bounds[1]:
+            parser.error("--short-fragment-bounds MIN_BP must be at most MAX_BP")
     if not args.database:
         try:
             fastq_input = args.short_read_mode or bool(args.manifest) or (
@@ -336,6 +342,7 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
     call = subparsers.add_parser(
         "call",
         help="Call VNTRs from primers plus FASTQ/FASTA files or a directory",
+        description="FASTQ calls use calibrated landmark spans and supported molecule evidence. FASTA calls use primer-directed product sizing.",
         epilog=(
             "Use mlvamaps call --advanced for all options.\n\n"
             "Examples:\n"
@@ -446,6 +453,9 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
                       help="Independently calibrated library fragment-length mean; requires --short-insert-sd")
     call.add_argument("--short-insert-sd", type=_positive_float, metavar="BP",
                       help="Library fragment-length standard deviation; enables labelled pair-length estimates")
+    call.add_argument("--short-fragment-bounds", nargs=2, type=_positive_int, metavar=("MIN_BP", "MAX_BP"),
+                      help="Physical limits for every fragment in a paired isolate library with intact 5' ends. "
+                           "Reports conditional tract sizes. Percentiles or expected insert sizes are unsuitable.")
     call.add_argument("--short-no-assembly", action="store_true",
                       help="Use read mapping and molecule likelihoods without local assembly or consensus reconstruction")
     call.add_argument("--short-max-candidate-repeat-count", type=_positive_int, default=100)
@@ -485,7 +495,7 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
             "FASTQ recruitment without reference classification"
         ),
     )
-    call.add_argument("--max-primer-mismatches", type=int, default=2)
+    call.add_argument("--max-primer-mismatches", type=_nonnegative_int, default=2)
     call.add_argument(
         "--assembly-round-tolerance",
         type=_round_tolerance,
@@ -878,6 +888,19 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
     reference.add_argument("--minimap2-bin", default="minimap2", help=argparse.SUPPRESS)
     reference.add_argument("--deacon-bin", default="deacon", help=argparse.SUPPRESS)
 
+    landmark = subparsers.add_parser(
+        "landmark-distances", help="Inspect physical FASTQ tract lengths and landmark evidence separately"
+    )
+    landmark.add_argument("-p", "--panel", required=True)
+    landmark.add_argument("-i", "--reads", required=True, help="Single FASTQ or first mates")
+    landmark.add_argument("--mates", help="Second mates, in matching order")
+    landmark.add_argument("--database", help="Observed locus products for internal landmark discovery")
+    landmark.add_argument("-o", "--output", required=True, help="Destination TSV")
+    landmark.add_argument("--landmark-bp", type=int, default=17, help="Odd exact word length (default 17)")
+    landmark.add_argument("--exact-boundaries", action="store_true",
+                          help="Require an exact boundary word, disabling substitution rescue")
+    landmark.add_argument("--min-molecules", type=int, default=3,
+                          help="Minimum distinct fragments per distance (default 3)")
     return parser
 
 
@@ -1040,9 +1063,11 @@ def _run_short_input(
         short_min_mapping_quality=args.short_min_mapq,
         short_min_spanning_pairs=args.short_min_spanning_pairs,
         short_confidence_threshold=args.short_confidence_threshold,
+        max_primer_mismatches=args.max_primer_mismatches,
         short_max_candidate_repeat_count=args.short_max_candidate_repeat_count,
         short_consider_secondary=not args.no_short_secondary_alignments,
         short_insert_mean=args.short_insert_mean, short_insert_sd=args.short_insert_sd,
+        short_fragment_bounds=args.short_fragment_bounds,
         short_no_assembly=args.short_no_assembly,
         inference_limits=_fastq_limits(args),
         min_mixture_fraction=args.min_mixture_fraction, min_secondary_reads=args.min_secondary_reads,
@@ -1317,6 +1342,15 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser(advanced="--advanced" in argv)
     args = parser.parse_args(argv)
+    if args.command == "landmark-distances":
+        from .landmark_distances import run_landmark_distances
+        try:
+            run_landmark_distances(args.panel, args.reads, args.mates, args.database, args.output,
+                                   k=args.landmark_bp, min_support=args.min_molecules,
+                                   exact_boundaries=args.exact_boundaries)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        return 0
     if args.command == "export-myoga":
         try:
             result = export_myoga(

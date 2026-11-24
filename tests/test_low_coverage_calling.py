@@ -502,3 +502,21 @@ def test_profile_distance_has_same_priority_with_or_without_read_probabilities()
 
     assert assembly_matches[0]["best_profile_id"] == "ASSEMBLY_MATCH"
     assert fastq_matches[0]["best_profile_id"] == "ASSEMBLY_MATCH"
+
+
+def test_missing_discriminating_locus_retains_ties_and_no_overlap_cannot_win():
+    from mlvamaps.profile_matching import best_profile_match
+
+    profiles = [{"profile_id": "A", "L1": 0, "L2": 4}, {"profile_id": "B", "L1": 0, "L2": 9},
+                {"profile_id": "empty", "L1": "", "L2": ""}]
+    partial = match_profiles("s", {"L1": 0, "L2": ""}, profiles)
+    assert [row["rank"] for row in partial] == [1, 1, ""]
+    assert [row["match_status"] for row in partial] == ["PARTIAL_MATCH", "PARTIAL_MATCH", "NO_OVERLAP"]
+    assert all(row["is_best_match"] == "no" for row in partial)
+    assert not best_profile_match(partial)
+    missing = match_profiles("s", {}, profiles)
+    assert all(row["distance"] == row["rank"] == "" for row in missing)
+    full = match_profiles("s", {"L1": 1, "L2": 9}, profiles)
+    assert best_profile_match(full)["profile_id"] == "B" and full[0]["match_status"] == "MISMATCH"
+    exact = match_profiles("s", {"L1": 0, "L2": 9}, profiles)
+    assert best_profile_match(exact)["match_status"] == "FULL_MATCH"

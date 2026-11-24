@@ -75,6 +75,53 @@ def _fingerprint(path):
     return {name: value for name, value in row.items() if name != "sample_id"}
 
 
+@pytest.mark.skipif(not shutil.which("sassy") or not shutil.which("minimap2"), reason="requires native workflow tools")
+@pytest.mark.parametrize("layout", ["short", "long"])
+@pytest.mark.parametrize("tolerance,expected", [("0", "5.333333"), ("0.3333332", "5.5")])
+def test_fractional_product_and_primer_budget_across_workflows(tmp_path, layout, tolerance, expected):
+    from dataclasses import replace
+
+    _, panel, assembly, _ = _sample(tmp_path)
+    originals = read_loci(panel)[:2]
+    first = replace(originals[0], locus_id="third", repeat_motif="AGT", repeat_unit_length_bp=3,
+                    expected_product_size_bp=102)
+    # Only primer sizing is possible at this locus. Flank-only sizes remain
+    # legitimate independent evidence on panels that actually supply flanks.
+    second = replace(originals[1], locus_id="primer_only", left_flank_sequence="", right_flank_sequence="")
+    loci = [first, second]
+    write_tsv([vars(locus) for locus in loci], panel, list(vars(first)))
+    database = tmp_path / "database"
+    database.mkdir()
+    products = []
+    for locus, model in zip(loci, originals):
+        interior = model.left_flank_sequence + locus.repeat_motif * 4 + model.right_flank_sequence
+        reference = locus.forward_primer + interior + revcomp(locus.reverse_primer)
+        (database / f"{locus.locus_id}.fasta").write_text(f">R1\n{reference}\n")
+        if locus == first:
+            product = reference.replace(model.right_flank_sequence, "AGTA" + model.right_flank_sequence)
+        else:
+            changed_base = "A" if reference[8] != "A" else "C"
+            product = reference[:8] + changed_base + reference[9:]
+        products.append(product)
+    assets = write_candidate_contexts(generate_candidate_contexts(loci, database), database / "competitive_mapping")
+    build_competitive_indexes(assets["fasta"], database / "competitive_mapping")
+    (database / "manifest.json").write_text("{}")
+    assembly.write_text("".join(f">{i}\n{seq}\n" for i, seq in enumerate(products)))
+    reads = tmp_path / "reads.fastq"
+    reads.write_text("".join(f"@m{i}_{j}\n{seq}\n+\n{'I' * len(seq)}\n"
+                             for i, seq in enumerate(products) for j in range(6)))
+    shared = ["call", "-p", str(panel), "--database", str(database), "--sample-id", "s",
+              "--sample-mode", "isolate", "--assembly-round-tolerance", tolerance,
+              "--max-primer-mismatches", "0", "-t", "2", "--quiet"]
+    for name, selector in (("assembly", ["-i", str(assembly)]),
+                           (layout, ["-i", str(reads)] if layout == "long" else ["-i", "sr", "--fq1", str(reads)])):
+        output = tmp_path / name
+        assert main([*shared, *selector, "-o", str(output)]) == 0
+        assert _fingerprint(output / "mlva_fingerprint.tsv") == {"third": expected, "primer_only": ""}
+    with (output / "sequence_alleles.tsv").open() as handle:
+        assert [(r["locus"], r["repeat_count"]) for r in csv.DictReader(handle, delimiter="\t")] == [("third", expected)]
+
+
 @pytest.mark.skipif(
     not shutil.which("minimap2") or not shutil.which("sassy"),
     reason="minimap2 and sassy are needed for FASTQ/assembly concordance",
@@ -263,7 +310,11 @@ def test_alignment_estimate_remains_diagnostic_across_exports(tmp_path, monkeypa
     # Exercise the estimate fallback only when reconstruction also fails.
     monkeypatch.setattr("mlvamaps.mapped_reconstruction.call_query_products", lambda *args, **kwargs: {})
     reads = tmp_path / "reads.fastq"
-    product = records[0][1]
+    # Retain the native alignment while removing one landmark. This 25 bp
+    # flank is too short to supply the second 17 bp seed for substitution rescue.
+    flank = loci[0].left_flank_sequence
+    changed_flank = flank[:-5] + ("T" if flank[-5] != "T" else "C") + flank[-4:]
+    product = records[0][1].replace(flank, changed_flank)
     reads.write_text("".join(f"@m{i}\n{product}\n+\n{'I' * len(product)}\n" for i in range(4)))
     kwargs = dict(loci_path=str(panel), database_path=str(database), outdir=str(tmp_path / "out"),
                   sample_id="s", threads=2, show_progress=False, sample_mode="isolate")

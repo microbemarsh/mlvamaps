@@ -1,0 +1,49 @@
+seed	layout	locus_id	truth	standard	direct	conditional	boundary_only	status	direct_molecules
+37	paired	direct	9	9	9		9	direct_span	8
+37	paired	chain	39			39		conditional_chain	0
+37	paired	pure_gap	48					disconnected	0
+37	paired	weak_link	42					disconnected	0
+37	paired	indel_disagreement	41					conflicting_distances	0
+37	paired	visible_duplicate	72					repeated_or_reversed_landmark	0
+37	paired	hidden_duplicate	80			40		conditional_chain	0
+37	paired	systematic_deletion	9	8	8		8	direct_span	8
+37	long	direct	304		304		304	direct_span	8
+37	long	chain	324			324		conditional_chain	0
+37	long	pure_gap	325					disconnected	0
+37	long	weak_link	310					disconnected	0
+37	long	indel_disagreement	308					conflicting_distances	0
+37	long	visible_duplicate	640					repeated_or_reversed_landmark	0
+37	long	hidden_duplicate	604			302		conditional_chain	0
+37	long	systematic_deletion	300		299		299	direct_span	8
+241	paired	direct	9	9	9		9	direct_span	8
+241	paired	chain	41			41		conditional_chain	0
+241	paired	pure_gap	42					disconnected	0
+241	paired	weak_link	43					disconnected	0
+241	paired	indel_disagreement	44					conflicting_distances	0
+241	paired	visible_duplicate	78					repeated_or_reversed_landmark	0
+241	paired	hidden_duplicate	90			45		conditional_chain	0
+241	paired	systematic_deletion	9	8	8		8	direct_span	8
+241	long	direct	311		311		311	direct_span	8
+241	long	chain	309			309		conditional_chain	0
+241	long	pure_gap	309					disconnected	0
+241	long	weak_link	316					disconnected	0
+241	long	indel_disagreement	320					conflicting_distances	0
+241	long	visible_duplicate	598					repeated_or_reversed_landmark	0
+241	long	hidden_duplicate	678			339		conditional_chain	0
+241	long	systematic_deletion	325		324		324	direct_span	8
+809	paired	direct	9	9	9		9	direct_span	8
+809	paired	chain	42			42		conditional_chain	0
+809	paired	pure_gap	47					disconnected	0
+809	paired	weak_link	44					disconnected	0
+809	paired	indel_disagreement	37					conflicting_distances	0
+809	paired	visible_duplicate	78					repeated_or_reversed_landmark	0
+809	paired	hidden_duplicate	90			45		conditional_chain	0
+809	paired	systematic_deletion	9	8	8		8	direct_span	8
+809	long	direct	310		310		310	direct_span	8
+809	long	chain	310			310		conditional_chain	0
+809	long	pure_gap	331					disconnected	0
+809	long	weak_link	320					disconnected	0
+809	long	indel_disagreement	291					conflicting_distances	0
+809	long	visible_duplicate	592					repeated_or_reversed_landmark	0
+809	long	hidden_duplicate	648			324		conditional_chain	0
+809	long	systematic_deletion	308		307		307	direct_span	8

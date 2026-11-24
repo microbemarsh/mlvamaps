@@ -15,7 +15,7 @@ from .candidate_contexts import CandidateContext
 from .calling import assembly_equivalent_product_allele
 from .locus_measurement import mapped_locus_window, measure_locus_product, reference_nonrepeat_lengths, reference_product_allele
 from .models import Locus, ReadPair, ReadRecord
-from .sequence import revcomp
+from .sequence import revcomp, terminal_motif_span
 from .short_reads import _merge_overlap_is_repeat_only, merge_read_pair
 
 
@@ -84,13 +84,8 @@ def partial_repeat_lower_bound(sequence, locus, reference_nonrepeat_bp=None):
         if position < 0 or sequence.find(flank, position + 1) >= 0:
             continue
         repeat = sequence[position + len(flank):] if side == "left" else sequence[:position]
-        if len(repeat) < len(motif):
-            continue
-        # Right-anchored reads can start partway through a repeat unit, and
-        # fractional alleles need not end at the motif's nominal phase.
-        template = motif * (2 + len(repeat) // len(motif))
-        if (template.startswith(repeat) if side == "left" else repeat in template):
-            visible_lengths.append(len(repeat))
+        if span := terminal_motif_span(repeat, motif, left=side == "left"):
+            visible_lengths.append(span)
     if not visible_lengths:
         return None
     repeat_bases = max(visible_lengths)
@@ -222,6 +217,7 @@ def extract_short_read_evidence(
     contexts: list[CandidateContext],
     loci: list[Locus],
     *, round_tolerance: float = 0.25,
+    max_primer_mismatches: int = 2,
     recruited_fragments: dict | None = None,
     insert_mean: float | None = None,
     insert_sd: float | None = None,
@@ -245,9 +241,9 @@ def extract_short_read_evidence(
                        locus.left_flank_sequence[-21:] if calibrated else locus.left_flank_sequence,
                        locus.right_flank_sequence[:21] if calibrated else locus.right_flank_sequence)
             span_patterns[locus.locus_id] = [
-                regex.compile(f"(?:{anchor}){{e<={min(3, max(1, len(anchor) // 5))}}}")
+                regex.compile(f"(?:{anchor}){{e<={budget}}}")
                 if anchor and set(anchor) <= set("ACGT") else None
-                for anchor in anchors
+                for anchor, budget in zip(anchors, (max_primer_mismatches, max_primer_mismatches, 3, 3))
             ]
         assigned = {name: locus_id for locus_id, pool in recruited_fragments.items() for name in pool}
         # A repeat-only competitor cannot establish locus identity. For pairs
@@ -276,6 +272,7 @@ def extract_short_read_evidence(
                 continue
             measurements.append(measure_locus_product(
                 oriented, locus_by_id[locus_id], qualities, source="illumina_molecule", round_tolerance=round_tolerance,
+                max_primer_mismatches=max_primer_mismatches,
                 reference_nonrepeat_bp=nonrepeat_lengths.get(locus_id),
             ))
         if not measurements:

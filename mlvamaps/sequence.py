@@ -16,6 +16,15 @@ def revcomp(sequence: str) -> str:
     return sequence.translate(_RC)[::-1].upper()
 
 
+def terminal_motif_span(sequence: str, motif: str, *, left: bool) -> int:
+    """Length of a pure terminal tract, preserving partial units on either end."""
+    if not motif or set(motif) - set("ACGT") or len(sequence) < len(motif):
+        return 0
+    template = motif * (2 + len(sequence) // len(motif))
+    matches = template.startswith(sequence) if left else sequence in template
+    return len(sequence) if matches else 0
+
+
 def mean_qscore(quality: Optional[str]) -> float:
     if not quality:
         return 0.0

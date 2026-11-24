@@ -265,7 +265,8 @@ def assemble_fragments(
 
 def resolve_fragment_calls(calls, evidence, molecule_calls, alignments, contexts,
                            loci, fragments, sample_id, thresholds, round_tolerance,
-                           *, require_measurement=False, sample_mode="metagenome", allow_assembly=True):
+                           *, require_measurement=False, sample_mode="metagenome", allow_assembly=True,
+                           max_primer_mismatches=2):
     """Try the graph only without a well-supported direct sequence measurement."""
     from .alignment_evidence import CandidateEvidence
     from .allele_inference import infer_alleles
@@ -355,7 +356,7 @@ def resolve_fragment_calls(calls, evidence, molecule_calls, alignments, contexts
     # One native PCR batch for all reconstructed loci, rather than a subprocess
     # pair per locus. The same assembly rules select the measured product.
     pcr_results = call_query_products([(locus, sequence) for locus, sequence, support in pending.values()],
-                                      sample_id, round_tolerance)
+                                      sample_id, round_tolerance, max_primer_mismatches)
     for diagnostic in diagnostics:
         locus_id = diagnostic["locus_id"]
         if locus_id not in pcr_results:

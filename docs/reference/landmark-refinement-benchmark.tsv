@@ -1,0 +1,73 @@
+seed	layout	locus_id	truth	standard	direct	conditional	boundary_only	status	direct_molecules	exact_direct	exact_conditional	lower_bound_bp	lower_bound_units	bound_molecules	rescued_molecules	previous_direct	previous_conditional	previous_status	default_repeat_count	default_genotype_status
+101	paired	direct	9	9	9		9	direct_span	8	9				0	0	9		direct_span	9	DIRECT_SPAN
+101	paired	chain	43			43		conditional_chain	0		43	23	5.75	3	0		43	conditional_chain		CONDITIONAL_CHAIN
+101	paired	pure_gap	43					lower_bound_only	0			125	31.25	3	0			disconnected		LOWER_BOUND
+101	paired	weak_link	38					disconnected	0					0	0			disconnected		LOWER_BOUND
+101	paired	indel_disagreement	37					conflicting_distances	0			22	5.5	3	0			conflicting_distances		UNRESOLVED
+101	paired	visible_duplicate	90					repeated_or_reversed_landmark	0					0	0			repeated_or_reversed_landmark		UNRESOLVED
+101	paired	hidden_duplicate	78			39		conditional_chain	0		39	23	5.75	3	0		39	conditional_chain		CONDITIONAL_CHAIN
+101	paired	systematic_deletion	9	8	8		8	direct_span	8	8				0	0	8		direct_span	8	DIRECT_SPAN
+101	paired	substitution_span	9.5	9.5	9.5		9.5	direct_span	8					0	8			disconnected	9.5	DIRECT_SPAN
+101	paired	substitution_chain	43			43		conditional_chain	0			23	5.75	3	4			disconnected		CONDITIONAL_CHAIN
+101	paired	boundary_deletion	9	8.5				disconnected	0					0	0			disconnected	8.5	ESTIMATED
+101	paired	contradictory_partial						conflicting_lower_bound	4			102	25.5	3	0	9		direct_span		UNRESOLVED
+101	long	direct	324		324		324	direct_span	8	324				0	0	324		direct_span	324	DIRECT_SPAN
+101	long	chain	315			315		conditional_chain	0		315			0	0		315	conditional_chain		CONDITIONAL_CHAIN
+101	long	pure_gap	315					lower_bound_only	0			717	179.25	3	0			disconnected		LOWER_BOUND
+101	long	weak_link	292					disconnected	0					0	0			disconnected		UNRESOLVED
+101	long	indel_disagreement	291					conflicting_distances	0					0	0			conflicting_distances		UNRESOLVED
+101	long	visible_duplicate	668					repeated_or_reversed_landmark	0					0	0			repeated_or_reversed_landmark		UNRESOLVED
+101	long	hidden_duplicate	598			299		conditional_chain	0		299			0	0		299	conditional_chain		CONDITIONAL_CHAIN
+101	long	systematic_deletion	344		343		343	direct_span	8	343				0	0	343		direct_span	343	DIRECT_SPAN
+101	long	substitution_span	317.5	317.5	317.5		317.5	direct_span	8					0	8			disconnected	317.5	DIRECT_SPAN
+101	long	substitution_chain	313			313		conditional_chain	0					0	4			disconnected		CONDITIONAL_CHAIN
+101	long	boundary_deletion	303	302.5				disconnected	0					0	0			disconnected	302.5	ESTIMATED
+101	long	contradictory_partial						conflicting_lower_bound	4			1322	330.5	3	0	314		direct_span		UNRESOLVED
+503	paired	direct	9	9	9		9	direct_span	8	9				0	0	9		direct_span	9	DIRECT_SPAN
+503	paired	chain	42			42		conditional_chain	0		42	22	5.5	3	0		42	conditional_chain		CONDITIONAL_CHAIN
+503	paired	pure_gap	46					lower_bound_only	0			119	29.75	4	0			disconnected		LOWER_BOUND
+503	paired	weak_link	48					disconnected	0					0	0			disconnected		LOWER_BOUND
+503	paired	indel_disagreement	40					conflicting_distances	0			23	5.75	3	0			conflicting_distances		UNRESOLVED
+503	paired	visible_duplicate	78					repeated_or_reversed_landmark	0					0	0			repeated_or_reversed_landmark		UNRESOLVED
+503	paired	hidden_duplicate	92			46		conditional_chain	0		46	24	6.0	3	0		46	conditional_chain		CONDITIONAL_CHAIN
+503	paired	systematic_deletion	9	8	8		8	direct_span	8	8				0	0	8		direct_span	8	DIRECT_SPAN
+503	paired	substitution_span	9.5	9.5	9.5		9.5	direct_span	8					0	8			disconnected	9.5	DIRECT_SPAN
+503	paired	substitution_chain	43			43		conditional_chain	0			22	5.5	3	4			disconnected		CONDITIONAL_CHAIN
+503	paired	boundary_deletion	9	8.5				disconnected	0					0	0			disconnected	8.5	ESTIMATED
+503	paired	contradictory_partial						conflicting_lower_bound	4			99	24.75	3	0	9		direct_span		UNRESOLVED
+503	long	direct	311		311		311	direct_span	8	311				0	0	311		direct_span	311	DIRECT_SPAN
+503	long	chain	309			309		conditional_chain	0		309			0	0		309	conditional_chain		CONDITIONAL_CHAIN
+503	long	pure_gap	330					lower_bound_only	0			687	171.75	4	0			disconnected		LOWER_BOUND
+503	long	weak_link	336					disconnected	0					0	0			disconnected		AMBIGUOUS_LOCUS
+503	long	indel_disagreement	304					conflicting_distances	0					0	0			conflicting_distances		UNRESOLVED
+503	long	visible_duplicate	654					repeated_or_reversed_landmark	0					0	0			repeated_or_reversed_landmark		UNRESOLVED
+503	long	hidden_duplicate	650			325		conditional_chain	0		325			0	0		325	conditional_chain		CONDITIONAL_CHAIN
+503	long	systematic_deletion	329		328		328	direct_span	8	328				0	0	328		direct_span	328	DIRECT_SPAN
+503	long	substitution_span	347.5	347.5	347.5		347.5	direct_span	8					0	8			disconnected	347.5	DIRECT_SPAN
+503	long	substitution_chain	325			325		conditional_chain	0					0	4			disconnected		CONDITIONAL_CHAIN
+503	long	boundary_deletion	310	309.5				disconnected	0					0	0			disconnected	309.5	ESTIMATED
+503	long	contradictory_partial						conflicting_lower_bound	4			1383	345.75	3	0	330		direct_span		UNRESOLVED
+1607	paired	direct	9	9	9		9	direct_span	8	9				0	0	9		direct_span	9	DIRECT_SPAN
+1607	paired	chain	49			49		conditional_chain	0		49	23	5.75	3	0		49	conditional_chain		CONDITIONAL_CHAIN
+1607	paired	pure_gap	38					lower_bound_only	0			106	26.5	3	0			disconnected		LOWER_BOUND
+1607	paired	weak_link	42					disconnected	0					0	0			disconnected		LOWER_BOUND
+1607	paired	indel_disagreement	43					conflicting_distances	0			23	5.75	3	0			conflicting_distances		UNRESOLVED
+1607	paired	visible_duplicate	76					repeated_or_reversed_landmark	0					0	0			repeated_or_reversed_landmark		UNRESOLVED
+1607	paired	hidden_duplicate	84			42		conditional_chain	0		42	24	6.0	3	0		42	conditional_chain		CONDITIONAL_CHAIN
+1607	paired	systematic_deletion	9	8	8		8	direct_span	8	8				0	0	8		direct_span	8	DIRECT_SPAN
+1607	paired	substitution_span	9.5	9.5	9.5		9.5	direct_span	8					0	8			disconnected	9.5	DIRECT_SPAN
+1607	paired	substitution_chain	50			50		conditional_chain	0			23	5.75	3	4			disconnected		CONDITIONAL_CHAIN
+1607	paired	boundary_deletion	9	8.5				disconnected	0					0	0			disconnected	8.5	ESTIMATED
+1607	paired	contradictory_partial						conflicting_lower_bound	4			101	25.25	3	0	9		direct_span		UNRESOLVED
+1607	long	direct	332		332		332	direct_span	8	332				0	0	332		direct_span	332	DIRECT_SPAN
+1607	long	chain	340			340		conditional_chain	0		340			0	0		340	conditional_chain		CONDITIONAL_CHAIN
+1607	long	pure_gap	334					lower_bound_only	0			718	179.5	3	0			disconnected		LOWER_BOUND
+1607	long	weak_link	318					disconnected	0					0	0			disconnected		UNRESOLVED
+1607	long	indel_disagreement	326					conflicting_distances	0					0	0			conflicting_distances		UNRESOLVED
+1607	long	visible_duplicate	662					repeated_or_reversed_landmark	0					0	0			repeated_or_reversed_landmark		UNRESOLVED
+1607	long	hidden_duplicate	580			290		conditional_chain	0		290			0	0		290	conditional_chain		CONDITIONAL_CHAIN
+1607	long	systematic_deletion	311		310		310	direct_span	8	310				0	0	310		direct_span	310	DIRECT_SPAN
+1607	long	substitution_span	322.5	322.5	322.5		322.5	direct_span	8					0	8			disconnected	322.5	DIRECT_SPAN
+1607	long	substitution_chain	311			311		conditional_chain	0					0	4			disconnected		CONDITIONAL_CHAIN
+1607	long	boundary_deletion	306	305.5				disconnected	0					0	0			disconnected	305.5	ESTIMATED
+1607	long	contradictory_partial						conflicting_lower_bound	4			1350	337.5	3	0	321		direct_span		UNRESOLVED

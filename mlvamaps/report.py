@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .models import Locus
+from .profile_matching import best_profile_match
 
 
 def _safe(value) -> str:
@@ -64,11 +65,21 @@ def _amplicon_size(locus: Locus, repeat_count: int | float | None) -> int | floa
 def _best_profile(match_rows: list[dict], profiles: list[dict]) -> dict | None:
     if not match_rows or not profiles:
         return None
-    best_id = match_rows[0].get("best_profile_id")
+    best_id = best_profile_match(match_rows).get("best_profile_id")
     for profile in profiles:
         if profile.get("profile_id") == best_id:
             return profile
     return None
+
+
+def _profile_table_rows(matches):
+    rows = []
+    for row in matches[:10]:
+        values = (row.get("rank", ""), row.get("profile_id") or row.get("best_profile_id", ""),
+                  row.get("strain_id", ""), row.get("match_status", ""), row.get("distance", ""),
+                  row.get("compared_loci", ""), row.get("matched_loci", ""), row.get("mismatched_loci", ""))
+        rows.append("<tr>" + "".join(f"<td>{_safe(value)}</td>" for value in values) + "</tr>")
+    return "\n".join(rows) or '<tr><td colspan="8">No comparable profile rows were available.</td></tr>'
 
 
 def _locus_repeat_unit_bp(locus: Locus) -> int | None:
@@ -785,7 +796,7 @@ def write_report(
     multiple = sum(
         1 for row in allele_rows if row.get("call_status") == "MULTIPLE_VARIANTS"
     )
-    best_match = match_rows[0] if match_rows else {}
+    best_match = best_profile_match(match_rows)
     best_profile = _best_profile(match_rows, profiles)
     reference_best = reference_rows[0] if reference_rows else {}
     total_loci = len(allele_rows)
@@ -861,7 +872,7 @@ def write_report(
             _metric_card(
                 "Closest MLVA profile",
                 best_match["best_profile_id"],
-                f"Distance {best_match.get('distance', '')}; confidence {best_match.get('confidence', '')}",
+                f"{best_match.get('match_status', '')} · {best_match.get('compared_loci', '')} loci compared",
             )
         )
     if reference_best.get("reference_id"):
@@ -1076,28 +1087,15 @@ def write_report(
             '<tr><td colspan="7">No SNPs passed the configured depth, base-quality, '
             "support, and allele-frequency thresholds.</td></tr>"
         )
-    profile_table_rows = "\n".join(
-        "<tr>"
-        f"<td>{_safe(row.get('best_profile_id', ''))}</td>"
-        f"<td>{_safe(row.get('strain_id', ''))}</td>"
-        f"<td>{_safe(row.get('distance', ''))}</td>"
-        f"<td>{_safe(row.get('matched_loci', ''))}</td>"
-        f"<td>{_safe(row.get('mismatched_loci', ''))}</td>"
-        f"<td>{_safe(row.get('confidence', ''))}</td>"
-        "</tr>"
-        for row in match_rows[:10]
-    )
     profile_section = ""
     if profiles:
-        if not profile_table_rows:
-            profile_table_rows = '<tr><td colspan="6">No comparable profile rows were available.</td></tr>'
         profile_section = f"""
       <section class="report-section">
         <h2>Closest MLVA Profiles</h2>
         <p class="section-intro">Direct repeat-count comparison against the supplied profile collection.</p>
         <div class="table-scroll"><table>
-          <thead><tr><th>Profile</th><th>Strain</th><th>Distance</th><th>Matched loci</th><th>Mismatched loci</th><th>Confidence</th></tr></thead>
-          <tbody>{profile_table_rows}</tbody>
+          <thead><tr><th>Rank</th><th>Profile</th><th>Strain</th><th>Match status</th><th>Distance</th><th>Compared loci</th><th>Matched loci</th><th>Mismatched loci</th></tr></thead>
+          <tbody>{_profile_table_rows(match_rows)}</tbody>
         </table></div>
       </section>
 """
@@ -1334,7 +1332,7 @@ def write_assembly_report(
     present = sum(1 for row in call_rows if row.get("present") == "yes")
     not_found = sum(1 for row in call_rows if row.get("present") != "yes")
     with_depth = sum(1 for row in call_rows if _called_count(row.get("read_depth")))
-    best_match = match_rows[0] if match_rows else {}
+    best_match = best_profile_match(match_rows)
     best_profile = _best_profile(match_rows, profiles)
     reference_best = reference_rows[0] if reference_rows else {}
     gel = _assembly_gel_svg(
@@ -1363,7 +1361,7 @@ def write_assembly_report(
             _metric_card(
                 "Closest MLVA profile",
                 best_match["best_profile_id"],
-                f"Distance {best_match.get('distance', '')}; confidence {best_match.get('confidence', '')}",
+                f"{best_match.get('match_status', '')} · {best_match.get('compared_loci', '')} loci compared",
             )
         )
     if reference_best.get("reference_id"):
@@ -1442,26 +1440,13 @@ def write_assembly_report(
     )
     if not product_table_rows:
         product_table_rows = '<tr><td colspan="7">No primer products found in the assembly.</td></tr>'
-    match_table_rows = "\n".join(
-        "<tr>"
-        f"<td>{_safe(row.get('best_profile_id', ''))}</td>"
-        f"<td>{_safe(row.get('strain_id', ''))}</td>"
-        f"<td>{_safe(row.get('distance', ''))}</td>"
-        f"<td>{_safe(row.get('matched_loci', ''))}</td>"
-        f"<td>{_safe(row.get('mismatched_loci', ''))}</td>"
-        f"<td>{_safe(row.get('confidence', ''))}</td>"
-        "</tr>"
-        for row in match_rows[:10]
-    )
     profile_section = ""
     if profiles:
-        if not match_table_rows:
-            match_table_rows = '<tr><td colspan="6">No comparable profile rows were available.</td></tr>'
         profile_section = f"""
       <h2>Closest MLVA Profiles</h2>
       <table>
-        <thead><tr><th>Profile</th><th>Strain</th><th>Distance</th><th>Matched loci</th><th>Mismatched loci</th><th>Confidence</th></tr></thead>
-        <tbody>{match_table_rows}</tbody>
+        <thead><tr><th>Rank</th><th>Profile</th><th>Strain</th><th>Match status</th><th>Distance</th><th>Compared loci</th><th>Matched loci</th><th>Mismatched loci</th></tr></thead>
+        <tbody>{_profile_table_rows(match_rows)}</tbody>
       </table>
 """
     classification_section = _automatic_taxon_identification_section(outdir)

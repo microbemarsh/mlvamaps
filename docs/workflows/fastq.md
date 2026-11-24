@@ -1,9 +1,10 @@
 # FASTQ and amplicon sequencing workflow
 
-FASTQ calling requires a completed `--database`. Short and long reads map
-directly to its observed reference loci and share molecule-level repeat
-inference and reference classification. Accepted counts must pass the existing
-depth, model-support and margin criteria. Otherwise `repeat_count` and
+FASTQ calling requires a completed `--database`. Quality-passing reads enter
+landmark sizing and competitive reference mapping. A replicated, calibrated
+direct span is the primary count. When landmarks cannot resolve the allele,
+supported molecule or reconstruction calls can supply it. Explicit graph
+conflicts withhold a single count. For withheld calls `repeat_count` and
 `repeat_count_raw` are blank, while `predicted_repeat_count` and
 `predicted_repeat_count_raw` retain the diagnostic estimate. `call_accepted` and
 `call_rejection_reason` distinguish the two. Presence and observed support remain
@@ -24,6 +25,90 @@ For current output semantics, see [accepted calls and diagnostic predictions](..
 The [mandatory-count validation report](fastq-complete-count-validation.md) and
 runtime tables below describe earlier implementations; their complete-count
 benchmarks do not validate the current acceptance policy.
+
+## Assembly and FASTQ concordance
+
+The `landmark_distances.tsv` table records the physical span, panel-calibrated
+count, conditional prediction, and lower bound for each locus. The standalone
+`landmark-distances` command can repeat the physical measurement directly from FASTQs.
+[Method, commands and benchmark](landmark-distances.md)
+
+Run the audit on the server from the repository root. Supply result trees from
+the same panel, primer edit budget and rounding convention. Compare short and
+long reads separately, using the exact sample IDs recorded in `calls.tsv`.
+The comparison reads existing outputs and requires only the Python standard library.
+
+```bash
+python scripts/compare_short_read_results.py compare \
+  --assembly /path/to/assembly_results --reads /path/to/short_read_results > short_concordance.json
+python scripts/compare_short_read_results.py compare \
+  --assembly /path/to/assembly_results --reads /path/to/long_read_results > long_concordance.json
+```
+
+Check `sample_matching` first. Within `matched_cohort`, the per-locus and
+read-depth summaries give the number of discordant numeric pairs, the
+fraction of assembly-counted loci with a FASTQ count, and exact agreement
+among paired counts. `fingerprint_outcomes` counts complete matching samples,
+samples with a numeric disagreement, incomplete samples and different locus
+sets. A sample with matching values at every observed locus can still have an
+incomplete fingerprint. Older runs with mandatory numeric predictions include
+those predictions in the comparison. Use fresh call outputs to evaluate the
+current acceptance rule.
+
+| Observed difference | Evidence to examine |
+| --- | --- |
+| Assembly calls a count and FASTQ withholds it | Inspect the rejection reason, diagnostic prediction and independent molecule depth. A well-covered flank can leave the opposite boundary unseen. `conflicting_bound_support` counts distinct partial molecules whose lower bound rounds above the selected allele. |
+| Both workflows return a count and the counts differ | Compare raw counts and product sizes before rounding. The audit includes the assembly's selected product, its contig, the candidate sizes in the same primer-error round and, for new assemblies, the number of ambiguous bases in the selected sequence. Different sizes or a gap warrant review of the comparator. |
+| FASTQ has a count and assembly has none | Look for a contig break through the locus, missing primer sites or the historical assembly ceiling of 100 raw repeats. A read spanning calibrated flanks can measure a locus even when a chromosome assembly yields no eligible primer pair. |
+| Locus counts agree but the closest profile differs | Check which profile loci were actually compared and whether several profiles share rank 1. A partial match leaves loci that could distinguish the types unmeasured. |
+
+### Synthetic validation before default landmark integration
+
+The paired, shotgun and long-read clean fixtures each reproduced all 11
+assembly counts. The table below uses the harder fixture with 14 truth-known
+loci and one genuinely absent locus. The comparator FASTA contains the known
+products, including both mixture products and the present locus with zero read
+coverage. The commands use isolate mode, one fixture copy and one run per
+source. Both versions receive identical FASTQ bytes within each layout.
+
+| Raw reads | Correct counts returned at `1eb2bf0` | Correct counts returned after revision | Incorrect counts returned after revision | Withheld among 14 after revision |
+| --- | ---: | ---: | ---: | ---: |
+| Paired short reads | 4 | 4 | 0 | 10 |
+| Long reads | 7 | 6 | 0 | 8 |
+
+The [per-locus results](../reference/assembly-fastq-concordance.tsv) retain the
+truth alleles, assembly count, both FASTQ versions, diagnostic prediction,
+depth and withholding reason for every challenge locus.
+
+The paired short reads supplied a lower bound of 17.5 at the 40-repeat
+expansion. The long reads resolved 40. At the noisy 16-repeat locus the revised
+long-read workflow still predicted 16, but molecule model support fell to 0.53
+and the count was withheld. The correct call on that locus in the baseline is
+a loss of yield. The assembly selected 9 at the 5/9 mixture and assigned 5 to
+each of two indistinguishable loci. Both read workflows withheld a single count
+on all three. The historical assembly caller returned counts for 13 of the 14
+truth-known loci because the 400-repeat allele exceeds its ceiling.
+
+A separate CLI regression covers a three-base unit with a partial copy. With
+rounding disabled, six complete molecules now reproduce the assembly allele
+5.333333 in both FASTQ workflows. A second, primer-only locus in the same
+sample has a one-base primer mismatch and correctly yields no count when the
+edit budget is zero. Repeated flank positions alone cannot establish a unique
+size. A uniquely bounded complete product can still supply its calibrated length.
+
+Reproduce the challenge in an empty directory with the development environment
+active. The report retains the paired assembly comparison in `assembly_audit`
+and the independent expected-allele comparison in `challenge_metrics`.
+
+```bash
+python scripts/benchmark_fastq_inference.py --challenge --layouts paired shotgun long \
+  --copies 1 --repetitions 1 --workdir /path/to/empty_validation_directory
+```
+
+These fixtures exercise failure modes on synthetic samples. Estimating research
+accuracy requires matched samples with independently established locus counts.
+Report call rate and disagreement by locus, depth and technology on held-out
+samples. Keep the withheld loci in the completeness denominator.
 
 ## 1. Load the database panel and filter reads
 

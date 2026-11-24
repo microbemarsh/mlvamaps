@@ -260,6 +260,7 @@ def parse_recruitment_sam(
     min_locus_score_margin: int = 10,
     full_product_edge_tolerance: int = 0,
     round_tolerance: float = 0.25,
+    max_primer_mismatches: int = 2,
 ) -> tuple[list[dict], list[Assignment]]:
     """Parse competitive mappings into presence evidence and full products."""
     if min_mapping_quality < 0 or min_aligned_bp < 1:
@@ -409,6 +410,7 @@ def parse_recruitment_sam(
             source="fastq_read",
             sequence_id=query_name,
             round_tolerance=round_tolerance,
+            max_primer_mismatches=max_primer_mismatches,
             reference_nonrepeat_bp=nonrepeat_lengths.get(locus.locus_id),
         )
         projected = reference_interval_to_query_interval(
@@ -784,6 +786,7 @@ def run_read_recruitment(
     min_locus_score_margin: int = 10,
     mapped_paths: dict | None = None,
     round_tolerance: float = 0.25,
+    max_primer_mismatches: int = 2,
 ) -> tuple[list[dict], list[dict], list[Assignment], dict[str, Path]]:
     outdir = Path(outdir)
     root = outdir / "recruitment"
@@ -832,6 +835,7 @@ def run_read_recruitment(
             min_aligned_bp=min_aligned_bp,
             min_locus_score_margin=min_locus_score_margin,
             round_tolerance=round_tolerance,
+            max_primer_mismatches=max_primer_mismatches,
         )
     elif not mapped_paths:
         sam_path.write_text("")

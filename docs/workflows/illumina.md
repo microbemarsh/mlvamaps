@@ -1,12 +1,20 @@
 # Illumina short-read workflow
 
-Illumina mode uses the shared FASTQ architecture. Paired reads are recruited by
+Illumina mode measures landmarks on each QC-passing fragment, including
+surviving orphans. Both mates together contribute at most one vote per distance.
+Calibrated direct spans take priority. Conditional chains and lower bounds
+appear in `landmark_distances.tsv`. Paired reads are also recruited by
 unique flank seeds during QC, retaining both mates independently of competitive
 minimap2 mapping. Direct sequence measurements enter shared allele inference;
 uncertain loci can use a bounded local graph. Single-end reads and QC-surviving
 orphan mates also participate in recruitment, direct measurement and local
 assembly. Use `--short-no-assembly` to disable local graph and consensus
 reconstruction while retaining read mapping and molecule likelihoods.
+
+At a truncated read end the caller can also identify the boundary from a
+panel-unique word crossing the flank and repeat. For genuinely unspanned
+repeats, paired isolate libraries with known physical fragment limits can
+supply conditional size intervals. [Method and matched isolate validation](landmark-distances.md#short-read-junctions-and-fragment-limits)
 
 Recruitment uses both observed reference flanks and configured panel anchors.
 This includes primer-panel loci without a database product; complete reads or
@@ -19,8 +27,8 @@ Current FASTQ outputs prioritize supported calls over completeness. Accepted
 `predicted_repeat_count`/`predicted_repeat_count_raw` retain diagnostic candidates,
 with `call_accepted` and `call_rejection_reason` explaining the decision. Low-depth,
 prior-only, partial/unbounded, conflicting and indirect estimates do not enter
-fingerprints or repeat distances. Direct measurements or supported reconstruction
-must meet the existing depth, model-support and margin criteria; those scores are
+fingerprints or repeat distances. Fallback molecule and reconstruction
+calls use the existing depth, model-support and margin criteria; those scores are
 not calibrated accuracy guarantees. Presence support and assembly behavior are
 unchanged. See the [output reference](../reference/outputs.md#complete-fastq-predictions-and-confidence).
 

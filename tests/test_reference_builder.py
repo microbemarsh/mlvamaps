@@ -325,7 +325,7 @@ def test_cli_help_lists_only_supported_commands(capsys):
     with pytest.raises(SystemExit, match="0"):
         build_parser().parse_args(["--help"])
     help_text = capsys.readouterr().out
-    assert "{call,export-myoga,build-reference}" in help_text
+    assert "{call,export-myoga,build-reference,landmark-distances}" in help_text
 
 
 def test_build_reference_accepts_primers_and_taxids_spelling():

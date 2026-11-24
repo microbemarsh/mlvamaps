@@ -1,0 +1,31 @@
+layout	locus	truth_alleles	assembly_repeat_count	baseline_fastq_count	revised_fastq_count	diagnostic_prediction	read_depth	status	call_rejection_reason
+challenge_paired	canonical	5	5	5	5	5	12	PASS	
+challenge_paired	expansion	40	40			17.5	10	ESTIMATED	The upper repeat length is unresolved; a lower bound is not a count.
+challenge_paired	long_array	400				17.5	2	ESTIMATED	The upper repeat length is unresolved; a lower bound is not a count.
+challenge_paired	contraction	1	1	1	1	1	12	PASS	
+challenge_paired	interrupted	8	8	8	8	8	12	PASS	
+challenge_paired	partial_unit	5.5	5.5	5.5	5.5	5.5	12	PASS	
+challenge_paired	homopolymer	16	16			16	12	AMBIGUOUS	Independent molecule measurements do not agree sufficiently on the selected allele.
+challenge_paired	long_motif	8	8			8	12	ESTIMATED	The upper repeat length is unresolved; a lower bound is not a count.
+challenge_paired	noisy	16	16			16	20	AMBIGUOUS	Too few independent informative molecules for an accepted count.
+challenge_paired	low_coverage	6	6			6	1	AMBIGUOUS	Too few independent informative molecules for an accepted count.
+challenge_paired	zero_coverage	6	6			4	0	NOT_FOUND	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_paired	absent					4	0	NOT_FOUND	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_paired	mixture	5;9	9			5	20	AMBIGUOUS	Competing alleles do not support a single repeat count.
+challenge_paired	ambiguous_a	5	5			4	20	PRESENT_COUNT_UNKNOWN	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_paired	ambiguous_b	5	5			4	20	PRESENT_COUNT_UNKNOWN	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_long	canonical	5	5	5	5	5	12	PASS	
+challenge_long	expansion	40	40	40	40	40	12	PASS	
+challenge_long	long_array	400				400	12	AMBIGUOUS	The repeat count does not meet the existing allele-resolution thresholds.
+challenge_long	contraction	1	1	1	1	1	12	PASS	
+challenge_long	interrupted	8	8	8	8	8	12	PASS	
+challenge_long	partial_unit	5.5	5.5	5.5	5.5	5.5	12	PASS	
+challenge_long	homopolymer	16	16			16	12	AMBIGUOUS	Independent molecule measurements do not agree sufficiently on the selected allele.
+challenge_long	long_motif	8	8	8	8	8	12	PASS	
+challenge_long	noisy	16	16	16		16	20	ESTIMATED	Molecule measurements and reconstruction do not resolve the same count confidently.
+challenge_long	low_coverage	6	6			6	1	AMBIGUOUS	Too few independent informative molecules for an accepted count.
+challenge_long	zero_coverage	6	6			4	0	LOCUS_DROPOUT	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_long	absent					4	0	LOCUS_DROPOUT	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_long	mixture	5;9	9			5	20	AMBIGUOUS	Competing alleles do not support a single repeat count.
+challenge_long	ambiguous_a	5	5			4	20	PRESENT_COUNT_UNKNOWN	Prior-only prediction; no sample-derived repeat-length evidence.
+challenge_long	ambiguous_b	5	5			4	20	PRESENT_COUNT_UNKNOWN	Prior-only prediction; no sample-derived repeat-length evidence.

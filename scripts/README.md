@@ -5,6 +5,11 @@ of the public `mlvamaps` command-line interface.
 
 ## `benchmark_fastq_inference.py`
 
+To measure the integrated landmark default at high locus depth, run
+`python scripts/benchmark_default_landmarks.py BENCH_DIR --baseline-source BASELINE_CHECKOUT --coverage 1000 --layouts paired --repetitions 3`.
+The benchmark alternates versions on identical input files and records
+accuracy, memory, elapsed time and fingerprint hashes. [Reference measurements](../docs/reference/default-landmark-runtime.json)
+
 Run clean and difficult short-read fixtures against the current checkout without
 a baseline or server data:
 
@@ -111,6 +116,15 @@ groups results by recorded evidence, assembly failure reason, reconstruction
 status, and insert-calibration availability/reason. These are diagnostic
 observations, not proven causes of a discrepancy. Older results without those
 files remain comparable.
+
+`matched_cohort` restricts the denominator to shared sample IDs and includes
+per-locus agreement, call yield, read-depth strata and whole-fingerprint
+outcomes. The depth strata use the recorded `read_depth` in `calls.tsv`, which
+can include molecules that establish only presence. Disagreement records carry
+the primary FASTQ withholding reason and diagnostic prediction. When assembly
+amplicon records are available they also carry the selected contig, primer
+error round, same-round product sizes and any recorded ambiguous-base count.
+See the [paired validation and interpretation](../docs/workflows/fastq.md#assembly-and-fastq-concordance).
 
 `exact_agreement_all_assembly_numeric` includes every locus with an assembly
 count, counting missing FASTQ calls as failures. The paired-count metrics also

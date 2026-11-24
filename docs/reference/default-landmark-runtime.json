@@ -1,0 +1,195 @@
+{
+  "environment": {
+    "os": "macOS-26.7.3-arm64-arm-64bit-Mach-O",
+    "python": "3.13.15",
+    "minimap2": "2.31-r1302",
+    "sassy": "0.2.1",
+    "threads": 2,
+    "sample_mode": "isolate"
+  },
+  "comparison": "Working source immediately before and after enabling the landmark algorithm by default in the FASTQ call paths.",
+  "design": "Three serial trials per version and workload in fresh Python processes, alternating the order (baseline/default, default/baseline, baseline/default). Times start after importing the command and include output generation. Independent fragment IDs use random orientation and endpoints on four synthetic loci, no injected sequencing errors. Backgrounds are random DNA, and the panel contains 15 loci.",
+  "reproduce": [
+    "python scripts/benchmark_default_landmarks.py BENCH_DIR --baseline-source BASELINE_CHECKOUT --coverage 200 --repetitions 3",
+    "python scripts/benchmark_default_landmarks.py HIGH_DEPTH_DIR --baseline-source BASELINE_CHECKOUT --layouts paired --coverage 1000 --repetitions 3"
+  ],
+  "workflows": {
+    "paired": {
+      "targeted_molecules_per_locus": 200,
+      "background_molecules": 4000,
+      "total_molecules": 4800,
+      "truth": {
+        "canonical": 5,
+        "expansion": 40,
+        "interrupted": 8,
+        "partial_unit": 5.5
+      },
+      "numeric_correct": [
+        "canonical",
+        "interrupted",
+        "partial_unit"
+      ],
+      "numeric_wrong": [],
+      "fastq_sha256": [
+        "988d9e6974b58f8a08b6f4419b204568eae74bb7e26dea120fe450cd7154ba37",
+        "591f83373386087bb1fb798222ddd1b1aa463171f8da958f7c6c1d67ad337737"
+      ],
+      "fingerprint_sha256": "7d9b8062c67585a0e3dd84c95cad4bdc7b06d2faccb62b56460660f3fd8c0032",
+      "input_bases": 1440000,
+      "read_length_bp": [
+        150,
+        150
+      ],
+      "distinct_fragment_sequences": 4794,
+      "seconds": {
+        "baseline": [
+          2.5186,
+          2.4906,
+          2.5118
+        ],
+        "default": [
+          2.5978,
+          2.5576,
+          2.5039
+        ]
+      },
+      "median": {
+        "baseline": {
+          "seconds": 2.5118,
+          "cpu_seconds": 2.1479,
+          "peak_rss_mib": 91.125
+        },
+        "default": {
+          "seconds": 2.5576,
+          "cpu_seconds": 2.0894,
+          "peak_rss_mib": 92.6094
+        }
+      },
+      "median_wall_change_percent": 1.823,
+      "landmark_metrics": {
+        "landmark_fragments": 4800,
+        "landmark_scanned_fragments": 4797,
+        "landmark_reused_fragments": 3,
+        "landmark_searchable_words": 104
+      }
+    },
+    "long": {
+      "targeted_molecules_per_locus": 200,
+      "background_molecules": 600,
+      "total_molecules": 1400,
+      "truth": {
+        "canonical": 5,
+        "expansion": 40,
+        "interrupted": 8,
+        "partial_unit": 5.5
+      },
+      "numeric_correct": [
+        "canonical",
+        "expansion",
+        "interrupted",
+        "partial_unit"
+      ],
+      "numeric_wrong": [],
+      "fastq_sha256": [
+        "61953ce0bd4cfc20e2aa8a1895bc8a93510efd3fc03810017a8a236edc8243a9"
+      ],
+      "fingerprint_sha256": "9af6d169c30b105cb4126827c79d580af52f539ce37a16634aba2500fb2a250a",
+      "input_bases": 1383441,
+      "read_length_bp": [
+        315,
+        1514
+      ],
+      "distinct_fragment_sequences": 1400,
+      "seconds": {
+        "baseline": [
+          19.9144,
+          19.8709,
+          20.4298
+        ],
+        "default": [
+          19.7744,
+          20.4009,
+          20.7067
+        ]
+      },
+      "median": {
+        "baseline": {
+          "seconds": 19.9144,
+          "cpu_seconds": 29.6942,
+          "peak_rss_mib": 1011.6875
+        },
+        "default": {
+          "seconds": 20.4009,
+          "cpu_seconds": 30.5327,
+          "peak_rss_mib": 1014.7656
+        }
+      },
+      "median_wall_change_percent": 2.442,
+      "landmark_metrics": {
+        "landmark_fragments": 1400,
+        "landmark_scanned_fragments": 1400,
+        "landmark_reused_fragments": 0,
+        "landmark_searchable_words": 104
+      }
+    },
+    "paired1000": {
+      "targeted_molecules_per_locus": 1000,
+      "background_molecules": 4000,
+      "total_molecules": 8000,
+      "truth": {
+        "canonical": 5,
+        "expansion": 40,
+        "interrupted": 8,
+        "partial_unit": 5.5
+      },
+      "numeric_correct": [
+        "canonical",
+        "interrupted",
+        "partial_unit"
+      ],
+      "numeric_wrong": [],
+      "fastq_sha256": [
+        "783fc1d918625cbcfc23847528d7ce607f96844fe27269ac34f070a61da62f80",
+        "05f039d08cb79fd663776e385b71cf6f2e4c557e634eaa05841cc8673417382f"
+      ],
+      "fingerprint_sha256": "7d9b8062c67585a0e3dd84c95cad4bdc7b06d2faccb62b56460660f3fd8c0032",
+      "input_bases": 2400000,
+      "read_length_bp": [
+        150,
+        150
+      ],
+      "distinct_fragment_sequences": 7781,
+      "seconds": {
+        "baseline": [
+          5.2658,
+          5.2903,
+          5.3336
+        ],
+        "default": [
+          5.3419,
+          5.434,
+          5.3783
+        ]
+      },
+      "median": {
+        "baseline": {
+          "seconds": 5.2903,
+          "cpu_seconds": 4.8756,
+          "peak_rss_mib": 128.5781
+        },
+        "default": {
+          "seconds": 5.3783,
+          "cpu_seconds": 4.8837,
+          "peak_rss_mib": 129.6406
+        }
+      },
+      "median_wall_change_percent": 1.663,
+      "landmark_metrics": {
+        "landmark_fragments": 8000,
+        "landmark_scanned_fragments": 7955,
+        "landmark_reused_fragments": 45,
+        "landmark_searchable_words": 104
+      }
+    }
+  }
+}

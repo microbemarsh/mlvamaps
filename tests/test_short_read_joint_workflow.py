@@ -72,7 +72,9 @@ def test_calibrated_partial_pairs_recover_novel_length_without_measured_votes(tm
         with (output / "calls.tsv").open() as handle:
             calls[calibrated], = csv.DictReader(handle, delimiter="\t")
     assert calls[True]["predicted_repeat_count"] == "40"
-    assert float(calls[False]["predicted_repeat_count"]) < 40
+    assert calls[False]["predicted_repeat_count"] == ""
+    assert calls[False]["genotype_status"] == "LOWER_BOUND"
+    assert float(calls[False]["landmark_repeat_lower_bound"]) == 20
     assert all(call["repeat_count"] == "" and call["call_accepted"] == "False" for call in calls.values())
     assert calls[True]["inference_method"] == "joint_short_read_length"
     assert calls[True]["genotype_status"] == "UNRESOLVED"

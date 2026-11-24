@@ -3,87 +3,76 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mlvamaps alignment workflow</title>
+<title>Reference construction and MLVA calling</title>
 <style>html,body{margin:0;background:#fcfcfa}svg{display:block;max-width:100%;height:auto}@media print{@page{size:1120px 792px;margin:0}}</style>
 </head>
 <body>
 <main>
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="792" viewBox="0 0 1120 792" role="img" aria-labelledby="mlvamaps_workflow-title mlvamaps_workflow-desc">
-<title id="mlvamaps_workflow-title">Alignment-based mlvamaps workflow</title>
-<desc id="mlvamaps_workflow-desc">Parasail compares known-locus assembly products end-to-end against every reference at that locus, while minimap2 locates FASTQ molecules among reference targets; both feed one reference likelihood model.</desc>
-<defs>
-<marker id="mlvamaps_workflow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-<polygon points="0 0,8 3,0 6" fill="#4f625d"/>
-</marker>
-<marker id="mlvamaps_workflow-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-<polygon points="0 0,8 3,0 6" fill="#2b7a78"/>
-</marker>
-<marker id="mlvamaps_workflow-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
-<polygon points="0 0,8 3,0 6" fill="#2e5aa8"/>
-</marker>
-</defs>
+<title id="mlvamaps_workflow-title">Reference construction and MLVA calling</title>
+<desc id="mlvamaps_workflow-desc">A reference panel and observed amplicons support both calling paths. Short-read junctions and calibrated direct spans support FASTQ counts. Conditional chains, lower bounds and optional paired-fragment intervals appear in the evidence. Assemblies use primer-bounded products.</desc>
 <rect width="1120" height="792" fill="#fcfcfa"/>
-<g font-family="Arial, Helvetica, sans-serif" transform="scale(1.1666666666666667 1.0)">
-<text x="40" y="36" font-size="12" font-weight="600" fill="#4f625d">MLVAMAPS</text>
-<text x="40" y="76" font-size="32" font-weight="600" fill="#18211f">Alignment-based reference support</text>
-<text x="40" y="104" font-size="16" font-weight="400" fill="#4f625d">Observed sequence evidence + VNTR repeat-length agreement</text>
-<path d="M 296,192 H 336" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<path d="M 624,192 H 664" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<rect x="40" y="140" width="256" height="112" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
-<text x="56" y="168" font-size="18" font-weight="600" fill="#18211f">Reference genomes</text>
-<text x="56" y="192" font-size="14" font-weight="400" fill="#4f625d">Local or taxon cohorts</text>
-<text x="56" y="214" font-size="14" font-weight="400" fill="#4f625d">Primer-directed extraction + QC</text>
-<rect x="336" y="140" width="288" height="112" rx="8" fill="#ffffff" stroke="#71807c" stroke-width="1.5"/>
-<text x="352" y="168" font-size="18" font-weight="600" fill="#18211f">Merged reference database</text>
-<text x="352" y="192" font-size="14" font-weight="400" fill="#4f625d">Observed locus amplicons</text>
-<text x="352" y="214" font-size="14" font-weight="400" fill="#4f625d">Reference IDs + taxon metadata</text>
-<rect x="664" y="140" width="256" height="112" rx="8" fill="#ffffff" stroke="#71807c" stroke-width="1.5"/>
-<text x="680" y="168" font-size="18" font-weight="600" fill="#18211f">Build once, reuse</text>
-<text x="680" y="192" font-size="14" font-weight="400" fill="#4f625d">Candidate bank + minimap2 indexes</text>
-<text x="680" y="214" font-size="14" font-weight="400" fill="#4f625d">Broad Deacon recruitment index</text>
-<text x="40" y="284" font-size="12" font-weight="600" fill="#4f625d">WITH A DATABASE  /  TWO INPUT PATHS</text>
-<path d="M 296,388 H 344" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<path d="M 624,388 H 664" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<path d="M 296,532 H 344" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<path d="M 624,532 H 664" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<path d="M 792,588 V 620" fill="none" stroke="#4f625d" stroke-width="1.5" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<path d="M 344,660 H 296" fill="none" stroke="#4f625d" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#mlvamaps_workflow-arrow)"/>
-<rect x="40" y="332" width="256" height="112" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
-<text x="56" y="360" font-size="18" font-weight="600" fill="#18211f">Assembly FASTA</text>
-<text x="56" y="384" font-size="14" font-weight="400" fill="#4f625d">Sassy in silico PCR</text>
-<text x="56" y="406" font-size="14" font-weight="400" fill="#4f625d">Oriented products; locus known</text>
-<rect x="344" y="332" width="280" height="112" rx="8" fill="#ffffff" stroke="#71807c" stroke-width="1.5"/>
-<text x="360" y="360" font-size="18" font-weight="600" fill="#18211f">Parasail · global alignment</text>
-<text x="360" y="384" font-size="14" font-weight="400" fill="#4f625d">End-to-end product comparison</text>
-<text x="360" y="406" font-size="14" font-weight="400" fill="#4f625d">Every reference at the known locus</text>
-<text x="360" y="428" font-size="14" font-weight="400" fill="#4f625d">Observed reference amplicons only</text>
-<rect x="40" y="476" width="256" height="112" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
-<text x="56" y="504" font-size="18" font-weight="600" fill="#18211f">Sequencing FASTQ</text>
-<text x="56" y="528" font-size="14" font-weight="400" fill="#4f625d">Illumina, ONT or HiFi</text>
-<text x="56" y="550" font-size="14" font-weight="400" fill="#4f625d">Molecules need reference mapping</text>
-<rect x="344" y="476" width="280" height="112" rx="8" fill="#ffffff" stroke="#71807c" stroke-width="1.5"/>
-<text x="360" y="504" font-size="18" font-weight="600" fill="#18211f">minimap2 · read mapping</text>
-<text x="360" y="528" font-size="14" font-weight="400" fill="#4f625d">Locate reads among reference targets</text>
-<text x="360" y="550" font-size="14" font-weight="400" fill="#4f625d">Retain reported competing alignments</text>
-<text x="360" y="572" font-size="14" font-weight="400" fill="#4f625d">Observed reference amplicons only</text>
-<rect x="664" y="332" width="256" height="256" rx="8" fill="#eaf4f3" stroke="#2b7a78" stroke-width="1.5"/>
-<text x="680" y="360" font-size="18" font-weight="600" fill="#18211f">Shared reference model</text>
-<text x="680" y="384" font-size="14" font-weight="400" fill="#4f625d">Sequence + repeat evidence</text>
-<text x="680" y="406" font-size="14" font-weight="400" fill="#4f625d">Molecule-aware scoring</text>
-<text x="680" y="428" font-size="14" font-weight="400" fill="#4f625d">
-</text>
-<text x="680" y="450" font-size="14" font-weight="400" fill="#4f625d">Isolate: joint reference support</text>
-<text x="680" y="472" font-size="14" font-weight="400" fill="#4f625d">Metagenome: EM fractions</text>
-<text x="680" y="494" font-size="14" font-weight="400" fill="#4f625d">
-</text>
-<text x="680" y="516" font-size="14" font-weight="400" fill="#4f625d">Ambiguity stays explicit</text>
-<rect x="344" y="620" width="576" height="80" rx="8" fill="#eaf4f3" stroke="#2b7a78" stroke-width="1.5"/>
-<text x="360" y="648" font-size="18" font-weight="600" fill="#18211f">Calls, fingerprints + reference evidence</text>
-<text x="360" y="672" font-size="14" font-weight="400" fill="#4f625d">Ranked reference groups, support status and HTML report</text>
-<rect x="40" y="620" width="256" height="80" rx="8" fill="#f2f4f3" stroke="#aebbb7" stroke-width="1.5" stroke-dasharray="4 4"/>
-<text x="56" y="648" font-size="18" font-weight="600" fill="#18211f">Optional profile tree</text>
-<text x="56" y="672" font-size="14" font-weight="400" fill="#4f625d">Repeat-profile similarity only</text>
-<text x="40" y="732" font-size="14" font-weight="400" fill="#4f625d">Parallel allele calling: assembly sizing or FASTQ candidate mapping.</text>
+<g font-family="Arial, Helvetica, sans-serif" transform="translate(59.7895 5.68434e-14) scale(1.04211)">
+<text x="40" y="53" font-size="32" font-weight="700" fill="#18211f">Reference construction and MLVA calling</text>
+<text x="40" y="84" font-size="17" font-weight="400" fill="#455650">Per-locus repeat counts, evidence and reference support</text>
+<text x="40" y="122" font-size="15" font-weight="700" fill="#216963">Reference database</text>
+<path d="M 262 188 L 298 188" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="290,184 298,188 290,192" fill="#455650"/>
+<path d="M 592 188 L 628 188" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="620,184 628,188 620,192" fill="#455650"/>
+<rect x="40" y="138" width="222" height="100" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
+<text x="56" y="170" font-size="19" font-weight="700" fill="#18211f">Reference genomes</text>
+<text x="56" y="199" font-size="15" font-weight="400" fill="#455650">Local or taxon cohorts</text>
+<rect x="298" y="138" width="294" height="100" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
+<text x="314" y="170" font-size="19" font-weight="700" fill="#18211f">Extract locus products</text>
+<text x="314" y="199" font-size="15" font-weight="400" fill="#455650">Primer-directed PCR and QC</text>
+<rect x="628" y="138" width="292" height="100" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
+<text x="644" y="170" font-size="19" font-weight="700" fill="#18211f">Reusable database</text>
+<text x="644" y="199" font-size="15" font-weight="400" fill="#455650">Panel, observed amplicons and</text>
+<text x="644" y="222" font-size="15" font-weight="400" fill="#455650">recruitment and mapping indexes</text>
+<text x="40" y="286" font-size="15" font-weight="700" fill="#216963">Short- and long-read FASTQ</text>
+<path d="M 262 369 L 298 369" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="290,365 298,369 290,373" fill="#455650"/>
+<path d="M 592 369 L 628 369" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="620,365 628,369 620,373" fill="#455650"/>
+<rect x="40" y="300" width="222" height="136" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
+<text x="56" y="332" font-size="19" font-weight="700" fill="#18211f">QC-passing reads</text>
+<text x="56" y="361" font-size="15" font-weight="400" fill="#455650">Illumina, ONT or HiFi</text>
+<text x="56" y="384" font-size="15" font-weight="400" fill="#455650">Reuse identical read scans.</text>
+<text x="56" y="407" font-size="15" font-weight="400" fill="#455650">Count each molecule once.</text>
+<rect x="298" y="300" width="294" height="136" rx="8" fill="#eaf4f3" stroke="#216963" stroke-width="1.5"/>
+<text x="314" y="332" font-size="19" font-weight="700" fill="#18211f">Landmark distances</text>
+<text x="314" y="361" font-size="15" font-weight="400" fill="#455650">Flank words and short-read junctions</text>
+<text x="314" y="384" font-size="15" font-weight="400" fill="#455650">Direct spans and interruption chains</text>
+<text x="314" y="407" font-size="15" font-weight="400" fill="#455650">Partial reads give lower bounds</text>
+<rect x="628" y="300" width="292" height="136" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
+<text x="644" y="332" font-size="19" font-weight="700" fill="#18211f">FASTQ count decision</text>
+<text x="644" y="361" font-size="15" font-weight="400" fill="#455650">Prefer calibrated direct spans.</text>
+<text x="644" y="384" font-size="15" font-weight="400" fill="#455650">Use supported fallback evidence.</text>
+<text x="644" y="407" font-size="15" font-weight="400" fill="#455650">Withhold conflicting counts.</text>
+<text x="40" y="472" font-size="15" font-weight="700" fill="#216963">Assembly FASTA</text>
+<path d="M 262 543 L 298 543" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="290,539 298,543 290,547" fill="#455650"/>
+<path d="M 592 543 L 628 543" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="620,539 628,543 620,547" fill="#455650"/>
+<path d="M 774 436 L 774 486" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="770,478 774,486 778,478" fill="#455650"/>
+<rect x="40" y="486" width="222" height="116" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
+<text x="56" y="518" font-size="19" font-weight="700" fill="#18211f">Assembly contigs</text>
+<text x="56" y="547" font-size="15" font-weight="400" fill="#455650">Panel primers locate</text>
+<text x="56" y="570" font-size="15" font-weight="400" fill="#455650">candidate amplicons.</text>
+<rect x="298" y="486" width="294" height="116" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
+<text x="314" y="518" font-size="19" font-weight="700" fill="#18211f">PCR product sizing</text>
+<text x="314" y="547" font-size="15" font-weight="400" fill="#455650">Select the eligible product.</text>
+<text x="314" y="570" font-size="15" font-weight="400" fill="#455650">Apply the panel calibration.</text>
+<rect x="628" y="486" width="292" height="116" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
+<text x="644" y="518" font-size="19" font-weight="700" fill="#18211f">Calls and evidence</text>
+<text x="644" y="547" font-size="15" font-weight="400" fill="#455650">Accepted counts enter fingerprints.</text>
+<text x="644" y="570" font-size="15" font-weight="400" fill="#455650">Chains and pair limits are diagnostic.</text>
+<path d="M 40 638 H 920" stroke="#c9d3ce" fill="none"/>
+<text x="40" y="669" font-size="18" font-weight="700" fill="#18211f">Reference classification</text>
+<text x="40" y="697" font-size="15" font-weight="400" fill="#455650">minimap2 maps FASTQ reads to observed loci. Parasail aligns assembly products when a database is supplied.</text>
+<text x="40" y="721" font-size="15" font-weight="400" fill="#455650">Sequence and repeat evidence support isolate ranking or mixture fractions in the sample report.</text>
 </g>
 </svg>
 </main>

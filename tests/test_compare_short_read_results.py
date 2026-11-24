@@ -79,6 +79,33 @@ def test_read_alias_produces_a_long_read_audit(tmp_path):
     assert json.loads(output)["updated"]["by_read_status"]["PASS"]["overall"]["exact_agreement"] == 1
 
 
+def test_matched_cohort_denominators_fingerprints_and_product_provenance(tmp_path):
+    header = "sample_id\tlocus_id\trepeat_count\tevidence\tcall_rejection_reason\tread_depth\n"
+    asm = tmp_path / "assembly"
+    asm.mkdir()
+    (asm / "calls.tsv").write_text(header + "full\tL\t0\tp\t\npartial\tL\t6\tp\t\nwrong\tL\t8\tp\t\n"
+                                  "different\tL\t5\tp\t\ndifferent\tM\t4\tq\t\nunmatched\tL\t1\tp\t\n")
+    (asm / "assembly_amplicons.tsv").write_text(
+        "sample_id\tlocus_id\tproduct_id\tcontig\tprimer_error_round\tproduct_size_bp\tambiguous_product_bases\n"
+        "wrong\tL\tp\tc2\t0\t150\t2\nwrong\tL\tq\tc1\t0\t120\t0\n")
+    reads = tmp_path / "reads.tsv"
+    reads.write_text(header + "full\tL\t0\t\t\t3\npartial\tL\t\t\tlow depth\t1\nwrong\tL\t6\t\t\t10\ndifferent\tL\t5\t\t\t9\n")
+    audit = comparison.audit_calls(comparison.read_calls(asm, with_metadata=True), comparison.read_calls(reads, with_metadata=True))
+    cohort = audit["matched_cohort"]
+    assert cohort["sample_count"] == 4
+    assert cohort["fingerprint_outcomes"] == {"complete_agreement": 1, "incomplete": 1, "discordant": 1, "different_locus_sets": 1}
+    assert cohort["overall"]["read_call_rate_given_assembly_count"] == 3 / 5
+    assert cohort["overall"]["exact_numeric_pairs"] == 2 and cohort["overall"]["discordant_numeric_pairs"] == 1
+    assert cohort["by_read_depth"]["1-2"]["missing_reads_given_assembly_count"] == 1
+    assert cohort["by_read_depth"]["10+"]["discordant_numeric_pairs"] == 1
+    assert audit["overall"]["missing_reads_given_assembly_count"] == 3
+    rows = {r["sample_id"]: r for r in audit["disagreements"]}
+    assert rows["partial"]["call_rejection_reason"] == "low depth"
+    assert rows["wrong"]["assembly_evidence"]["evidence"] == "p"
+    assert rows["wrong"]["assembly_products"]["same_round_product_sizes_bp"] == [120, 150]
+    assert rows["wrong"]["assembly_products"]["selected_ambiguous_bases"] == "2"
+
+
 def test_audit_joins_optional_diagnostics_by_sample_and_locus_without_changing_calls(tmp_path):
     header = "sample_id\tlocus_id\trepeat_count\tstatus\tpresent\testimation_method\n"
     assembly = tmp_path / "assembly.tsv"

@@ -27,7 +27,7 @@ def _context_signature(context):
 
 def infer_locus_groups(alignments, contexts, loci, ambiguous_assignments, sample_id,
                        thresholds=None, *, unmapped_mates=None, round_tolerance=.25,
-                       insert_mean=None, insert_sd=None):
+                       insert_mean=None, insert_sd=None, max_primer_mismatches=2):
     """Reuse existing alignments to recover a group allele, never a locus identity.
 
     Identical catalog sequences alone are insufficient: every member must use
@@ -93,6 +93,7 @@ def infer_locus_groups(alignments, contexts, loci, ambiguous_assignments, sample
         fragments = recruit_mapping_fragments(group_alignments, targets, unmapped_mates=unmapped_mates)
         evidence = extract_short_read_evidence(group_alignments, targets, [group_locus],
             recruited_fragments=fragments, round_tolerance=round_tolerance,
+            max_primer_mismatches=max_primer_mismatches,
             insert_mean=insert_mean, insert_sd=insert_sd)
         calls, _ = infer_alleles(evidence, [group_locus], targets, sample_id, "illumina", thresholds,
             require_measurement=True, sample_mode="metagenome", round_tolerance=round_tolerance)

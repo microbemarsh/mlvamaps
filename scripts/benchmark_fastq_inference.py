@@ -259,10 +259,19 @@ def compare_versions(args, fixture):
         synthetic_truth = None
         if layout.startswith("challenge_"):
             from fastq_challenge_fixture import prepare_challenge
+            from mlvamaps.assembly_call import run_assembly_call
+            from mlvamaps.io import write_fasta
             argv, paths, synthetic_truth = prepare_challenge(prepared, layout.removeprefix("challenge_"), args.copies)
             argv[argv.index("--sample-mode") + 1] = args.sample_mode
             truth = {("sample", name): {"repeat_count": row["repeat_count"], "status": "KNOWN_SYNTHETIC_TRUTH"}
                      for name, row in synthetic_truth.items()}
+            # Preserve both mixture alleles and the present, zero-read locus.
+            # The assembly comparator never supplies inputs to the read caller.
+            assembly = prepared / "assembly.fasta"
+            write_fasta(((f"{name}_{i}", product) for name, row in synthetic_truth.items()
+                         if row["repeat_count"] is not None for i, product in enumerate(row["products"])), assembly)
+            run_assembly_call(str(assembly), str(prepared / "panel.tsv"), str(prepared / "assembly"), "sample", threads=2)
+            assembly_calls = read_calls(prepared / "assembly", with_metadata=True)
         else:
             test.__globals__["main"] = prepare
             try:
@@ -282,15 +291,19 @@ def compare_versions(args, fixture):
                 result = run(sources[version], argv, directory / layout / f"{version}_{trial}")
                 result["input_fragments_per_second"] = input_fragments / result["seconds"] if result.get("seconds") else None
                 if result["exit_code"] == 0:
-                    result["truth_audit"] = audit_calls(truth, read_calls(result["output"], with_metadata=True))
+                    observed = read_calls(result["output"], with_metadata=True)
+                    result["truth_audit"] = audit_calls(truth, observed)
                     if synthetic_truth:
+                        result["assembly_audit"] = audit_calls(assembly_calls, observed)
                         result["challenge_metrics"] = challenge_metrics(result["output"], synthetic_truth)
                 measurements[version] = result
             for ablation in args.ablations:
                 result = run(sources["updated"], argv, directory / layout / f"{ablation}_{trial}", ablation)
                 if result["exit_code"] == 0:
-                    result["truth_audit"] = audit_calls(truth, read_calls(result["output"], with_metadata=True))
+                    observed = read_calls(result["output"], with_metadata=True)
+                    result["truth_audit"] = audit_calls(truth, observed)
                     if synthetic_truth:
+                        result["assembly_audit"] = audit_calls(assembly_calls, observed)
                         result["challenge_metrics"] = challenge_metrics(result["output"], synthetic_truth)
                 measurements[ablation] = result
             if "baseline" in sources and all(result["exit_code"] == 0 for result in measurements.values()):
@@ -307,6 +320,8 @@ def compare_versions(args, fixture):
                 trial[version]["exit_code"] == 0 and bool(trial[version].get("artifact_sha256"))
                 and trial[version]["artifact_sha256"] == trials[0][version].get("artifact_sha256") for trial in trials)
                 for version in (*sources, *args.ablations)}}
+        if synthetic_truth:
+            report["workflows"][layout]["assembly_fasta_sha256"] = file_sha256(assembly)
         report_path.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     if args.output:
         args.output.write_text(report_path.read_text())

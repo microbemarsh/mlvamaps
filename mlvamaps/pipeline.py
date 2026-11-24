@@ -330,9 +330,8 @@ def simple_call_rows_from_alleles(sample_id: str, allele_rows: list[dict]) -> li
                 "second_best_probability": row.get("second_best_posterior", 0.0),
                 "inference_method": (
                     row.get("primary_measurement_source")
-                    or "assembly_equivalent_read_distribution"
-                    if row.get("calling_convention") == "assembly"
-                    else "read_distribution"
+                    or ("assembly_equivalent_read_distribution" if row.get("calling_convention") == "assembly"
+                        else "read_distribution")
                 ),
                 "dominant_variant_fraction": dominant_fraction,
                 "num_candidate_variants": int(
@@ -344,7 +343,7 @@ def simple_call_rows_from_alleles(sample_id: str, allele_rows: list[dict]) -> li
                 "secondary_alleles": row.get("secondary_alleles", ""),
                 "allele_distribution": row.get("allele_distribution", ""),
                 "status": row["call_status"],
-                "evidence": evidence + (f"; low-confidence estimate: {row['estimation_reason']}"
+                "evidence": evidence + (f"; {row['estimation_reason']}"
                                         if row.get("estimation_reason") else ""),
                 **{field: row.get(field, "") for field in ESTIMATION_FIELDS},
                 **{field: row[field] for field in CONFIDENCE_FIELDS if field in row},
@@ -365,7 +364,7 @@ def run_call(
     min_read_length: int = 50,
     max_read_length: int = 100000,
     min_qscore: float = 15.0,
-    max_primer_mismatches: int = 3,
+    max_primer_mismatches: int = 2,
     min_depth: int = 3,
     min_posterior: float = 0.75,
     repeat_range_tolerance: float = 1.0,
@@ -469,7 +468,26 @@ def run_call(
             )
         progress.step(f"Kept {len(filtered_reads):,}/{qc_rows[0]['value']:,} reads after QC")
         write_tsv(qc_rows, outdir_path / "qc_summary.tsv", ["metric", "value"])
-        write_fastq(filtered_reads, outdir_path / "filtered_reads.fastq.gz")
+        from .mapping_classification import observed_reference_contexts
+        from .candidate_contexts import generate_candidate_contexts
+        from .landmark_call import apply_call_landmarks, call_landmarks
+        from .io import normalize_read_id
+        database = database_path or recruitment_database_path
+        contexts = (observed_reference_contexts(database, loci, assembly_round_tolerance)[1]
+                    if database else generate_candidate_contexts(loci))
+        landmarks = call_landmarks(loci, contexts if database else [], min_depth)
+
+        def observed_reads():
+            for read in filtered_reads:
+                # The spool already checked literal IDs. Check aliases before
+                # counting single-file reads as independent physical molecules.
+                molecule, mate = normalize_read_id(read.read_id)
+                if mate is not None and (molecule in filtered_reads.offsets
+                        or f"{molecule}/{3-mate}" in filtered_reads.offsets):
+                    raise ValueError(f"Duplicate FASTQ molecule ID {molecule!r}")
+                landmarks.add(read.sequence)
+                yield read
+        write_fastq(observed_reads(), outdir_path / "filtered_reads.fastq.gz")
 
         primer_assignments = []
         # Primer recovery can supply measurements even when a read fails to map.
@@ -492,6 +510,7 @@ def run_call(
                     reads2=None,
                     loci=loci,
                     database_path=database_path or recruitment_database_path,
+                    contexts=contexts, landmarks=landmarks,
                     outdir=outdir_path,
                     sample_id=sample_id,
                     technology=preset,
@@ -515,15 +534,16 @@ def run_call(
         else:
             from .allele_inference import COMMON_LOCUS_CALL_FIELDS, InferenceThresholds, infer_alleles, finalize_repeat_count_calls
             from .evidence_reporting import write_evidence_reports
-            from .mapping_classification import observed_reference_contexts
-            from .candidate_contexts import generate_candidate_contexts
             limits = inference_limits or InferenceThresholds()
-            database = database_path or recruitment_database_path
-            contexts = (observed_reference_contexts(database, loci, assembly_round_tolerance)[1]
-                        if database else generate_candidate_contexts(loci))
             unified_calls, _molecule_calls = infer_alleles([], loci, contexts, sample_id, "hifi", limits, require_measurement=True)
             finalize_repeat_count_calls(unified_calls, [], loci, contexts, limits, round_tolerance=assembly_round_tolerance)
-            unified_paths.update(write_evidence_reports(unified_calls, [], loci, outdir_path, limits))
+            unified_paths["landmark_distances"] = apply_call_landmarks(
+                unified_calls, loci, contexts if database else [], landmarks, outdir_path, assembly_round_tolerance)
+            unified_paths["fastq_performance"] = outdir_path / "fastq_performance.tsv"
+            write_tsv(({"metric": key, "value": value} for key, value in landmarks.metrics.items()),
+                      unified_paths["fastq_performance"], ["metric", "value"])
+            unified_paths.update(write_evidence_reports(unified_calls, [], loci, outdir_path, limits,
+                round_tolerance=assembly_round_tolerance, max_primer_mismatches=max_primer_mismatches))
             unified_paths["common_locus_calls"] = outdir_path / "common_locus_calls.tsv"
             write_tsv(unified_calls, unified_paths["common_locus_calls"], COMMON_LOCUS_CALL_FIELDS)
             from .alignment_evidence import EVIDENCE_FIELDS
@@ -574,6 +594,7 @@ def run_call(
             min_locus_score_margin=recruitment_min_locus_margin,
             mapped_paths=unified_paths if filtered_reads else None,
             round_tolerance=assembly_round_tolerance,
+            max_primer_mismatches=max_primer_mismatches,
         )
 
     recruited_by_read = {

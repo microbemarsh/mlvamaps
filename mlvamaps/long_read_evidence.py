@@ -119,6 +119,7 @@ def extract_long_read_evidence(
     loci: list[Locus],
     technology: str,
     *, round_tolerance: float = 0.25,
+    max_primer_mismatches: int = 2,
     limits: InferenceThresholds | None = None,
 ) -> list[CandidateEvidence]:
     limits = limits or InferenceThresholds()
@@ -133,6 +134,7 @@ def extract_long_read_evidence(
     def measure(locus_id, sequence, quality, refine=True):
         observation = measure_locus_product(sequence, locus_by_id[locus_id], quality,
                                            source="long_read_molecule", round_tolerance=round_tolerance,
+                                           max_primer_mismatches=max_primer_mismatches,
                                            reference_nonrepeat_bp=nonrepeat_lengths.get(locus_id))
         if observation.called_allele is not None and observation.status in {"FULL_PRODUCT", "REPEAT_INFORMATIVE"}:
             metadata = long_read_measurement_metadata(observation, locus_by_id[locus_id], error_model, limits, refine)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter, defaultdict
 import csv
 import json
 import math
@@ -23,7 +24,13 @@ def read_calls(path, *, with_metadata=False):
     calls = {}
     for file in files:
         diagnostics = {}
+        amplicons = defaultdict(list)
         if with_metadata:
+            source = file.parent / "assembly_amplicons.tsv"
+            if source.exists():
+                with source.open(newline="") as handle:
+                    for row in csv.DictReader(handle, delimiter="\t"):
+                        amplicons[(row["sample_id"], row["locus_id"])].append(row)
             for name, filename, sample_field, locus_field in (
                 ("genotype_evidence", "genotype_evidence.tsv", "sample", "locus"),
                 ("short_read_diagnostics", "short_read_diagnostics.tsv", "sample_id", "locus_id"),
@@ -54,6 +61,18 @@ def read_calls(path, *, with_metadata=False):
                 metadata = {name: rows[(key[0], key[1] if locus_field else None)]
                             for name, (rows, locus_field) in diagnostics.items()
                             if (key[0], key[1] if locus_field else None) in rows}
+                if key in amplicons:
+                    products = amplicons[key]
+                    picked = next((p for p in products if p["product_id"] == row.get("evidence")), {})
+                    same_round_sizes = {int(p["product_size_bp"]) for p in products
+                                        if picked and p["primer_error_round"] == picked["primer_error_round"]}
+                    metadata["assembly_products"] = {
+                        "candidate_products": len(products), "selected_contig": picked.get("contig"),
+                        "selected_primer_error_round": picked.get("primer_error_round"),
+                        "selected_ambiguous_bases": picked.get("ambiguous_product_bases"),
+                        "same_round_product_sizes_bp": sorted(same_round_sizes),
+                        "source_file": str((file.parent / "assembly_amplicons.tsv").resolve()),
+                    }
                 calls[key] = {**row, "repeat_count": count, "call_file": str(file.resolve()),
                               "diagnostics": metadata} if with_metadata else count
     return calls
@@ -105,16 +124,21 @@ def compare(assembly, short_reads):
         pairs = [(assembly[key], short_reads[key]) for key in selected
                  if assembly.get(key) is not None and short_reads.get(key) is not None]
         known = sum(assembly.get(key) is not None for key in selected)
+        agreeing = sum(a == b for a, b in pairs)
         return {**metrics(pairs), "total_sample_loci": len(selected),
                 "assembly_numeric_loci": known,
-                "exact_agreement_all_assembly_numeric": sum(a == b for a, b in pairs) / known if known else None,
+                "exact_numeric_pairs": agreeing, "discordant_numeric_pairs": len(pairs) - agreeing,
+                "missing_reads_given_assembly_count": known - len(pairs),
+                "read_call_rate_given_assembly_count": len(pairs) / known if known else None,
+                "exact_agreement_all_assembly_numeric": agreeing / known if known else None,
                 "missing_assembly": sum(assembly.get(key) is None for key in selected),
                 "missing_short_read": sum(short_reads.get(key) is None for key in selected)}
 
+    by_locus = defaultdict(list)
+    for key in keys:
+        by_locus[key[1]].append(key)
     return {"overall": summarize(keys), "per_locus": {
-        locus: summarize({key for key in keys if key[1] == locus})
-        for locus in sorted({key[1] for key in keys})
-    }}
+        locus: summarize(by_locus[locus]) for locus in sorted(by_locus)}}
 
 
 def evidence_observations(row):
@@ -148,6 +172,36 @@ def audit_calls(assembly, reads):
                       if row.get("status") == "ESTIMATED"})
     assembly_samples = {sample for sample, _locus in assembly}
     read_samples = {sample for sample, _locus in reads}
+    shared_samples = assembly_samples & read_samples
+    by_sample = defaultdict(list)
+    for key in keys:
+        by_sample[key[0]].append(key)
+    per_sample = {sample: subset(by_sample[sample])["overall"] for sample in sorted(by_sample)}
+    outcomes = Counter()
+    by_depth = defaultdict(list)
+    for sample in sorted(shared_samples):
+        summary = per_sample[sample]
+        for key in by_sample[sample]:
+            depth = reads.get(key, {}).get("read_depth")
+            if depth in (None, "", "NA", "N/A"):
+                band = "unknown"
+            else:
+                depth = float(depth)
+                if not math.isfinite(depth) or depth < 0 or not depth.is_integer():
+                    raise ValueError(f"Invalid read_depth for {key}: {depth}")
+                band = next((label for upper, label in ((0, "0"), (2, "1-2"), (5, "3-5"), (9, "6-9"))
+                             if depth <= upper), "10+")
+            by_depth[band].append(key)
+        if any(key not in assembly or key not in reads for key in by_sample[sample]):
+            outcome = "different_locus_sets"
+        elif summary["discordant_numeric_pairs"]:
+            outcome = "discordant"
+        elif summary["n"] < summary["total_sample_loci"]:
+            outcome = "incomplete"
+        else:
+            outcome = "complete_agreement"
+        summary["fingerprint_outcome"] = outcome
+        outcomes[outcome] += 1
     observations = {key: evidence_observations(row) for key, row in reads.items()}
     presence = {key: (assembly.get(key, {}).get("present"), reads.get(key, {}).get("present")) for key in keys}
     known_presence = {key: values for key, values in presence.items() if all(value in {"yes", "no"} for value in values)}
@@ -163,12 +217,17 @@ def audit_calls(assembly, reads):
             "read_repeat": observed, "signed_error": observed - expected
             if expected is not None and observed is not None else None,
             "assembly_status": assembly.get(key, {}).get("status", "UNKNOWN"),
+            "assembly_evidence": {field: assembly[key].get(field, "") for field in
+                                  ("repeat_count_raw", "product_size_bp", "evidence", "inference_method", "call_file")}
+                                 if key in assembly else {},
+            "assembly_products": assembly.get(key, {}).get("diagnostics", {}).get("assembly_products", {}),
             "read_status": row.get("status", "UNKNOWN"),
             "assembly_present": presence[key][0], "read_present": presence[key][1],
             "presence_comparison": "disagreement" if presence_disagrees else "agreement" if key in known_presence else "unknown",
             **{field: row.get(field, "") for field in (
                 "inference_method", "estimation_method", "estimation_reason",
                 "estimate_support", "read_depth", "primary_read_depth", "call_file",
+                "call_accepted", "call_rejection_reason", "predicted_repeat_count", "conflicting_bound_support",
             )},
             "comparison": ("presence_disagreement" if expected == observed else "disagreement")
                           if expected is not None and observed is not None else "missing_call",
@@ -180,7 +239,7 @@ def audit_calls(assembly, reads):
                        -abs(row["signed_error"] or 0), row["sample_id"], row["locus_id"]))
     return {
         **compare(assembly_counts, read_counts),
-        "sample_matching": {"shared": sorted(assembly_samples & read_samples),
+        "sample_matching": {"shared": sorted(shared_samples),
                             "assembly_only": sorted(assembly_samples - read_samples),
                             "reads_only": sorted(read_samples - assembly_samples)},
         "presence": {"compared": len(known_presence), "unknown": len(keys) - len(known_presence),
@@ -195,8 +254,13 @@ def audit_calls(assembly, reads):
                                  for method in methods},
         "by_evidence_observation": {label: subset({key for key, labels in observations.items() if label in labels})
                                     for label in sorted({label for labels in observations.values() for label in labels})},
-        "per_sample": {sample: subset({key for key in keys if key[0] == sample})["overall"]
-                       for sample in sorted(assembly_samples | read_samples)},
+        "matched_cohort": {**subset([key for sample in shared_samples for key in by_sample[sample]]),
+                           "sample_count": len(shared_samples),
+                           "fingerprint_outcomes": {state: outcomes[state] for state in
+                               ("complete_agreement", "incomplete", "discordant", "different_locus_sets")},
+                           "by_read_depth": {band: subset(by_depth[band])["overall"] for band in
+                               ("0", "1-2", "3-5", "6-9", "10+", "unknown") if by_depth[band]}},
+        "per_sample": per_sample,
         "disagreements": disagreements,
         "interpretation": "Paired locus-call agreement, not a Mantel test. Exact agreement among numeric pairs is separate from agreement across all assembly-numeric loci, which counts missing FASTQ calls as failures. Estimates remain included. Presence compares recorded yes/no fields; NOT_FOUND does not establish biological absence. Evidence observations describe outputs, not proven causes. Positive signed error means FASTQ overcalls repeats. Assembly is a comparator, not guaranteed truth.",
     }

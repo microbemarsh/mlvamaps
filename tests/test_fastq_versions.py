@@ -95,6 +95,8 @@ def test_challenge_cli_runs_hard_loci_with_or_without_baseline(tmp_path, monkeyp
             assert argv[argv.index("--fastq-max-candidates") + 1] == "32"
             assert argv[argv.index("--fastq-max-likelihood-cells") + 1] == "100000"
             if layout == "challenge_paired":
+                assert measurement["assembly_audit"]["matched_cohort"]["sample_count"] == 1
+                assert measurement["assembly_audit"]["per_locus"]["long_array"]["assembly_numeric_loci"] == 0
                 assert measurement["challenge_metrics"]["truth_known_loci"] == 14
                 assert measurement["challenge_metrics"]["configured_loci"] == 15
                 assert (Path(measurement["output"]) / "genotype_evidence.tsv").exists()

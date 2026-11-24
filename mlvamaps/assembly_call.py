@@ -55,6 +55,7 @@ AMPLICON_FIELDS = [
     "size_derived_repeat_count",
     "forward_primer_match",
     "reverse_primer_match",
+    "ambiguous_product_bases",
 ]
 
 READ_SUPPORT_FIELDS = ["product_id", "locus_id", "mapped_reads", "mean_coverage"]
@@ -157,9 +158,11 @@ def _primer_match_display(primer: str, observed: str) -> str:
     return "".join(reversed(rendered))
 
 
-def _format_float(value: float | None, digits: int = 3) -> str:
+def _format_float(value: float | None, digits: int | None = None) -> str:
     if value is None:
         return ""
+    if digits is None:
+        return str(value).removesuffix(".0")
     return f"{value:.{digits}f}".rstrip("0").rstrip(".")
 
 
@@ -291,6 +294,7 @@ def pcr_rows_to_products(
                 "reverse_mismatches": int(row["rev_mismatches"]),
                 "primer_error_round": max(int(row["fwd_mismatches"]), int(row["rev_mismatches"])),
                 "size_derived_repeat_count": _format_float(raw_count),
+                "ambiguous_product_bases": sum(base not in "ACGT" for base in sequence),
                 "forward_primer_match": sequence[:forward_match_length],
                 "reverse_primer_match": _reverse_complement(sequence[-reverse_match_length:])
                 if reverse_match_length
@@ -636,10 +640,11 @@ def legacy_assembly_call_rows(
                 "locus_id": locus.locus_id,
                 "present": "yes",
                 "repeat_count": called_count,
+                # FASTQ reconstruction consumes this value before allele rounding.
                 "repeat_count_raw": _format_float(raw_count),
                 "product_size_bp": product["product_size_bp"],
                 "read_depth": int(support.get("mapped_reads", 0)),
-                "mean_coverage": _format_float(support.get("mean_coverage")),
+                "mean_coverage": _format_float(support.get("mean_coverage"), 3),
                 "allele_confidence": support_probability,
                 "second_best_repeat_count": "",
                 "second_best_probability": 0.0,
@@ -898,7 +903,7 @@ def run_assembly_call(
                 "product_id": product_id,
                 "locus_id": product_id.split("|", 1)[0],
                 "mapped_reads": int(row["mapped_reads"]),
-                "mean_coverage": _format_float(row["mean_coverage"]),
+                "mean_coverage": _format_float(row["mean_coverage"], 3),
             }
             for product_id, row in read_support.items()
         ]

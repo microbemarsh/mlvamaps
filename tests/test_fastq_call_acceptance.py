@@ -88,6 +88,24 @@ def test_deep_partial_evidence_does_not_make_an_unbounded_count_identifiable():
     assert call["repeat_count"] == "" and call["predicted_repeat_count"] >= 15
 
 
+@pytest.mark.parametrize("n,bound,accepted", [(2, 12, True), (3, 12, False), (3, 6.1, True)])
+def test_short_allele_cannot_hide_repeated_incompatible_lower_bounds(n, bound, accepted, tmp_path):
+    evidence = measured(5)
+    partial = [CandidateEvidence("L", None, f"partial-{i}", metadata={"repeat_lower_bound": bound})
+               for i in range(n)]
+    evidence.extend(partial * 4)
+    evidence.append(CandidateEvidence("L", None, "ambiguous", metadata={"repeat_lower_bound": 20}))
+    evidence.append(CandidateEvidence("L", None, "ambiguous", quality_flags=("ambiguous_locus",)))
+    call = finish(evidence, technology="illumina", updates={"consensus_status": "agrees"})
+    assert call["call_accepted"] is accepted
+    assert call["predicted_repeat_count"] == 6
+    assert call["conflicting_bound_support"] == (n if bound == 12 else 0)
+    if not accepted:
+        assert call["repeat_count"] == "" and "partial molecules" in call["call_rejection_reason"]
+        write_evidence_reports([call], evidence, [LOCUS], tmp_path, LIMITS)
+        assert call["genotype_status"] == "UNRESOLVED"
+
+
 def test_candidate_copies_cannot_turn_two_molecules_into_an_accepted_call():
     evidence = measured(2)
     duplicated = [replace(row, candidate_id=f"copy-{index}")

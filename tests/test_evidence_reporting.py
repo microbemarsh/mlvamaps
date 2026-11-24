@@ -13,7 +13,8 @@ from mlvamaps.models import Locus
 def test_exact_requires_independent_complete_unambiguous_evidence(tmp_path):
     locus = Locus("L", repeat_motif="ATGC", repeat_unit_length_bp=4)
     row = CandidateEvidence("L", 5, "m", measured_repeat_count=5, raw_repeat_count=5,
-                            repeat_sigma=.08, direct_product_measurement=True, full_repeat_span=True)
+                            repeat_sigma=.08, direct_product_measurement=True, full_repeat_span=True,
+                            metadata={"product_sequence": "ATGC" * 5})
     limits = InferenceThresholds(minimum_molecules=1)
     for count, expected in ((1, "ESTIMATED"), (3, "EXACT")):
         evidence = [replace(row, molecule_id=str(i)) for i in range(count)] * 5
@@ -22,10 +23,11 @@ def test_exact_requires_independent_complete_unambiguous_evidence(tmp_path):
         assert calls[0]["genotype_status"] == expected
         with paths["genotype_evidence"].open() as handle:
             assert int(next(csv.DictReader(handle, delimiter="\t"))["independent_support"]) == count
-    evidence = [replace(row, molecule_id=str(i), quality_flags=("boundary_ambiguous",)) for i in range(3)]
-    calls, _ = infer_alleles(evidence, [locus], [], "s", "ont", limits, require_measurement=True)
-    write_evidence_reports(calls, evidence, [locus], tmp_path, limits)
-    assert calls[0]["genotype_status"] == "ESTIMATED"
+    for unsupported in (replace(row, quality_flags=("boundary_ambiguous",)), replace(row, metadata={})):
+        evidence = [replace(unsupported, molecule_id=str(i)) for i in range(3)]
+        calls, _ = infer_alleles(evidence, [locus], [], "s", "ont", limits, require_measurement=True)
+        write_evidence_reports(calls, evidence, [locus], tmp_path, limits)
+        assert calls[0]["genotype_status"] == "ESTIMATED"
 
 
 @pytest.mark.parametrize("details, expected", [
@@ -66,6 +68,25 @@ def test_equal_repeat_counts_keep_distinct_observed_sequence_alleles(tmp_path):
     assert len(rows) == 2 and len({row["sequence_id"] for row in rows}) == 2
     assert {row["repeat_count"] for row in rows} == {"5"}
     assert {row["motif_mismatches"] for row in rows} == {"0", "1"}
+
+    # Reconstructed PCR endpoints may supply a different calibration from
+    # a fresh anchor search. The sequence record must keep its own allele.
+    calibrated = [replace(row, measured_repeat_count=5.5, raw_repeat_count=5.25) for row in evidence[:3]]
+    write_evidence_reports(calls, calibrated + evidence[3:], [locus], tmp_path, InferenceThresholds())
+    with paths["sequence_alleles"].open() as handle:
+        sizes = {row["product_sequence"]: row["repeat_count"] for row in csv.DictReader(handle, delimiter="\t")}
+    assert sizes == {products[0]: "5.5", products[1]: "5"}
+
+
+def test_one_sided_reads_do_not_count_as_both_boundaries(tmp_path):
+    left = CandidateEvidence("L", None, "left", left_boundary_span=True)
+    right = CandidateEvidence("L", None, "paired", right_boundary_span=True)
+    rows = [left, left, right, replace(left, molecule_id="paired"),
+            replace(right, molecule_id="ambiguous", quality_flags=("ambiguous_locus",))]
+    calls, _ = infer_alleles(rows, [Locus("L")], [], "s", "illumina", require_measurement=True)
+    write_evidence_reports(calls, rows, [Locus("L")], tmp_path, InferenceThresholds())
+    assert [calls[0][key] for key in ("left_anchor_support", "right_anchor_support", "both_anchor_support")] == [2, 1, 1]
+    assert calls[0]["full_span_support"] == 0
 
 
 def test_ambiguous_bases_cannot_supply_exact_or_sequence_alleles(tmp_path):

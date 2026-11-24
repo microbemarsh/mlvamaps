@@ -113,6 +113,7 @@ def match_profiles(
         distance = float(vector_distances[profile_index])
         compared = 0
         negative_log_likelihood = 0.0
+        scored_loci = 0
         for locus in locus_columns:
             called = fingerprint.get(locus, "")
             expected = profile.get(locus, "")
@@ -138,13 +139,14 @@ def match_profiles(
             locus_differences.append(f"{locus}={round(delta, 6)}")
             distribution = probability_by_locus.get(locus, {})
             if distribution:
+                scored_loci += 1
                 try:
                     probability = distribution.get(float(expected), 1e-9)
                 except ValueError:
                     probability = 1.0 if str(called) == str(expected) else 1e-9
                 negative_log_likelihood -= math.log(max(probability, 1e-9))
         confidence = matched / compared if compared else 0.0
-        mean_nll = negative_log_likelihood / compared if compared else float("inf")
+        mean_nll = negative_log_likelihood / scored_loci if scored_loci else float("inf")
         rows.append(
             {
                 "sample_id": sample_id,
@@ -154,7 +156,9 @@ def match_profiles(
                 "best_profile_id": profile.get("profile_id", ""),
                 "strain_id": profile.get("strain_id", ""),
                 "metadata": profile.get("metadata", ""),
-                "distance": round(distance, 4),
+                "distance": round(distance, 4) if compared else "",
+                "match_status": ("NO_OVERLAP" if not compared else "MISMATCH" if mismatched
+                                 else "PARTIAL_MATCH" if uncompared else "FULL_MATCH"),
                 "matched_loci": matched,
                 "matched_locus_ids": ",".join(matched_locus_ids),
                 "mismatched_loci": ",".join(mismatched),
@@ -168,23 +172,30 @@ def match_profiles(
                     round(mean_nll, 6) if math.isfinite(mean_nll) else ""
                 ),
                 "profile_probability_score": (
-                    round(math.exp(-mean_nll), 6) if math.isfinite(mean_nll) else 0.0
+                    round(math.exp(-mean_nll), 6) if math.isfinite(mean_nll) else ""
                 ),
             }
         )
-    ranked = sorted(
-        rows,
-        key=lambda row: (
-            row["distance"],
-            -row["matched_loci"],
-            float(row["mean_negative_log_likelihood"] or "inf"),
-            str(row["best_profile_id"]),
-        ),
-    )
-    for rank, row in enumerate(ranked, start=1):
-        row["rank"] = rank
-        row["is_best_match"] = "yes" if rank == 1 else "no"
+    def score(row):
+        return (row["distance"] if row["compared_loci"] else math.inf, -row["matched_loci"],
+                row["mean_negative_log_likelihood"] if row["mean_negative_log_likelihood"] != "" else math.inf)
+
+    ranked = sorted(rows, key=lambda row: (score(row), str(row["profile_id"])))
+    previous = None
+    unique_best = ranked[0]["compared_loci"] and (len(ranked) == 1 or score(ranked[0]) != score(ranked[1]))
+    for position, row in enumerate(ranked, start=1):
+        current = score(row)
+        if current != previous:
+            rank = position
+        row["rank"] = rank if row["compared_loci"] else ""
+        row["is_best_match"] = "yes" if position == 1 and unique_best else "no"
+        previous = current
     return ranked
+
+
+def best_profile_match(match_rows):
+    """Return the unique closest profile when at least one locus was compared."""
+    return match_rows[0] if match_rows and match_rows[0].get("is_best_match", "yes") == "yes" else {}
 
 
 def sequence_reference_match_rows(rows: list[dict]) -> list[dict]:

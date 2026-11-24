@@ -46,7 +46,7 @@ detected-but-unresolved, and not-found loci. The minimum independent support
 defaults to three: `--min-depth` for long reads and
 `--short-min-informative-molecules` for Illumina. Low-depth predictions remain
 visible in diagnostic fields, with a blank primary count.
-A call is ambiguous when the leading probability fails its configured threshold
+A likelihood-based call is ambiguous when the leading probability fails its configured threshold
 or leads the next allele by less than 0.2.
 
 Mixture detection uses independently measured molecule winners. A secondary
@@ -60,6 +60,12 @@ ambiguous measured calls. `estimation_method`, `estimation_reason`, and
 Partial-mapping estimates are limited to supported catalog alleles. Duplicate
 reference matches do not multiply support, and repeat-only cross-mappings do
 not qualify for an alignment estimate.
+
+`mlvamaps call` first considers calibrated direct landmark spans on FASTQs.
+A direct landmark measurement uses replicated distances. A model probability
+is available only when the molecule model also fitted that allele. A supported
+chain alone can supply a conditional prediction. Explicit graph conflicts withhold
+the point count. [Landmark evidence](../workflows/landmark-distances.md)
 
 `PRESENT_COUNT_UNKNOWN` retains the presence classification when sample sizing
 is unidentifiable. The shared finalizer accepts resolved measured or reconstructed
@@ -122,22 +128,27 @@ The exact-match confidence reported alongside distance is:
 ```
 
 When per-locus FASTQ probability distributions are available, mlvamaps also
-calculates the mean negative log likelihood of the profile:
+calculates the mean negative log likelihood over the subset \(S\) of compared
+loci that have a distribution.
 
 ```latex
 \overline{\operatorname{NLL}}(q,p)
-  = -\frac{1}{|C(q,p)|}
-      \sum_{\ell \in C(q,p)}
+  = -\frac{1}{|S|}
+      \sum_{\ell \in S}
       \log\!\left(\max(P_\ell(p_\ell),10^{-9})\right).
 ```
 
-Profiles are sorted by distance ascending, exact matching loci descending,
-mean NLL ascending, and profile ID. The NLL is a tie-breaker; it does not
-change the repeat-count distance.
+Profiles are ranked by distance ascending, exact matching loci descending and
+mean NLL ascending when available. Equal scores share a rank, with profile ID
+providing a stable display order. Only a unique closest profile is marked
+`is_best_match=yes`. `match_status` records `FULL_MATCH`, `PARTIAL_MATCH`,
+`MISMATCH` or `NO_OVERLAP`. Profiles with zero comparable loci have blank
+distance and rank. The `confidence` column gives the fraction of compared loci
+that match. A value of 1 can describe a single compared locus.
 
 `profile_matches.tsv` contains every ranked reference match. The `match_type`
 column distinguishes direct `mlva_profile` comparisons from
-`sequence_reference` matches produced by `--database`; the latter retain their
+`mapping_reference` matches produced by `--database`; the latter retain their
 combined SNP/repeat marker fields from the HTML report. Direct profile rows
 include aggregate comparison fields and compact per-locus allele vectors.
 `profile_match_loci.tsv` expands those comparisons to one machine-readable row

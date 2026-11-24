@@ -82,6 +82,18 @@ def test_partial_flank_spanning_read_is_repeat_informative():
     assert measurement.called_allele == 5
 
 
+def test_competing_flank_or_primer_positions_cannot_size_the_first_interval():
+    locus = _locus()
+    flanks = locus.left_flank_sequence + "ATGC" * 2 + locus.left_flank_sequence + "ATGC" * 5 + locus.right_flank_sequence
+    partial = measure_locus_product(flanks, locus, reference_nonrepeat_bp=(24,))
+    assert partial.status == "PRESENCE_ONLY" and partial.raw_repeat_count is None
+    assert "competing" in partial.failure_reason
+    product = locus.forward_primer + flanks + revcomp(locus.reverse_primer)
+    assert measure_locus_product(product, locus).status == "FULL_PRODUCT"
+    ambiguous = measure_locus_product(product + "TTAC" + revcomp(locus.reverse_primer), locus)
+    assert ambiguous.status == "PRESENCE_ONLY" and ambiguous.raw_repeat_count is None
+
+
 def test_reverse_read_and_quality_are_synchronized():
     product = _product(5)
     original = revcomp(product)

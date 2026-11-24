@@ -1,0 +1,13 @@
+seed	locus_id	truth	assembly	previous_fastq	updated_fastq	read_end_span_molecules	fragment_min_bp	fragment_max_bp	opposite_flank_pairs	fragment_range_status	fragment_tract_low_bp	fragment_tract_high_bp	calibrated_fragment_range_count
+813	integer	21	21		21	8	300	328	0	no_pairs			
+813	fractional	21.5	21.5		21.5	8	300	328	0	no_pairs			
+813	gap	60	60			0	300	328	8	singleton	240	240	60
+813	broad	60	60			0	300	328	8	interval	228	256	
+1913	integer	21	21		21	8	300	328	0	no_pairs			
+1913	fractional	21.5	21.5		21.5	8	300	328	0	no_pairs			
+1913	gap	60	60			0	300	328	8	singleton	240	240	60
+1913	broad	60	60			0	300	328	8	interval	228	256	
+3019	integer	21	21		21	8	300	328	0	no_pairs			
+3019	fractional	21.5	21.5		21.5	8	300	328	0	no_pairs			
+3019	gap	60	60			0	300	328	8	singleton	240	240	60
+3019	broad	60	60			0	300	328	8	interval	228	256	

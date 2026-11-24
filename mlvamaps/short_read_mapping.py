@@ -15,6 +15,7 @@ from . import __version__
 from .io import open_text, read_profiles, write_tsv
 from .profile_matching import (
     PROFILE_MATCH_LOCUS_FIELDS,
+    best_profile_match,
     build_fingerprint,
     match_profiles,
     profile_match_locus_rows,
@@ -53,10 +54,12 @@ def run_mapping_short_read_call(
     assembly_round_tolerance: float = 0.25,
     short_insert_mean: float | None = None,
     short_insert_sd: float | None = None,
+    short_fragment_bounds: tuple[int, int] | None = None,
     short_no_assembly: bool = False,
     inference_limits=None,
     min_mixture_fraction: float = 0.2,
     min_secondary_reads: int = 2,
+    max_primer_mismatches: int = 2,
 ) -> dict[str, Path]:
     """Run competitive minimap2 mapping and emit established output views."""
     # Lazy imports avoid a module cycle with the shared Illumina helpers.
@@ -90,6 +93,11 @@ def run_mapping_short_read_call(
     else:
         contexts = generate_candidate_contexts(loci, maximum=short_max_candidate_repeat_count)
     recruiter = FlankRecruiter(contexts, loci=loci)
+    from .landmark_call import call_landmarks
+    if short_fragment_bounds is not None and (not reads2_path or sample_mode != "isolate"):
+        raise ValueError("Physical fragment bounds require paired reads and isolate sample mode")
+    landmarks = call_landmarks(loci, contexts if database_path else [], min_depth, read_end_spans=True,
+                               fragment_bounds=short_fragment_bounds)
     from .fragment_calibration import OverlapFragmentCollector
     from .short_read_pair_rescue import WeakPairCollector
 
@@ -110,6 +118,7 @@ def run_mapping_short_read_call(
             for key, value in metrics.items():
                 counters[key] += int(value)
             for pair in retained:
+                landmarks.add(pair.read1.sequence, pair.read2.sequence if pair.read2 else None)
                 recruiter.add(pair)
                 if pair_collector is not None:
                     pair_collector.add(pair)
@@ -159,7 +168,9 @@ def run_mapping_short_read_call(
         maximum_candidate_repeat_count=short_max_candidate_repeat_count,
         keep_alignments=keep_intermediates,
         round_tolerance=assembly_round_tolerance,
+        max_primer_mismatches=max_primer_mismatches,
         contexts=contexts,
+        landmarks=landmarks,
         recruited_fragments=recruiter.fragments,
         reads_unpaired=orphans if counters.get("orphan_reads", 0) else None,
         reference_alignments=reference_alignments,
@@ -197,9 +208,9 @@ def run_mapping_short_read_call(
             "read_technology": "illumina",
             "evidence_class": str(common["status"]).upper(),
             "informative_molecule_count": common["molecule_support"],
-            "boundary_1_support": common["junction_support"],
-            "boundary_2_support": common["junction_support"],
-            "both_boundary_support": common["full_span_support"],
+            "boundary_1_support": common["left_anchor_support"],
+            "boundary_2_support": common["right_anchor_support"],
+            "both_boundary_support": common["both_anchor_support"],
             "repeat_count_min": "", "repeat_count_max": "",
             "repeat_count_interval_reason": "",
             "short_read_warning": "" if common["status"] == "called" else call["evidence"],
@@ -313,7 +324,7 @@ def run_mapping_short_read_call(
     ]
     write_tsv(recruitment, output / "short_read_recruitment_summary.tsv", recruitment_fields)
     write_tsv(recruitment, output / "locus_presence.tsv", recruitment_fields)
-    best = matches[0] if matches else {}
+    best = best_profile_match(matches)
     states = defaultdict(int)
     for row in evidence_rows:
         states[row["state"]] += 1
@@ -345,10 +356,11 @@ def run_mapping_short_read_call(
     metadata_path = output / "short_read_run_metadata.json"
     metadata_path.write_text(json.dumps({
                        "schema_version": "2.0", "mlvamaps_version": __version__,
-                       "method": "observed_reference_molecule_measurement" if database_path else "competitive_minimap2_shared_inference",
+                       "method": "landmark_first_fastq",
                        "minimap2_version": minimap2_version(minimap2_bin),
                        "database": database_path or "panel-derived",
                        "insert_size": {"mean": short_insert_mean, "standard_deviation": short_insert_sd,
+                                       "physical_bounds_bp": short_fragment_bounds,
                                        "source": "external_calibration" if short_insert_mean else "unavailable",
                                        "pairs_used": 0}, "parameters": {"minimum_mapq": short_min_mapping_quality,
                        "minimum_supporting_fragments": min_depth,
@@ -367,9 +379,7 @@ def run_mapping_short_read_call(
     )
     report_path = output / "report.html"
     report_path.write_text(report_path.read_text().replace(
-        "MLVA analysis report", "MLVA analysis report · Method: " + (
-            "observed reference mapping and molecule measurement" if database_path
-            else "competitive minimap2 shared inference"), 1
+        "MLVA analysis report", "MLVA analysis report · Method: landmark distances and molecule inference", 1
     ))
     if show_progress:
         detected = len(loci) - states["no_evidence"]

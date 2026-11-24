@@ -51,7 +51,7 @@ def _sassy_edit_counts(cigar: str) -> tuple[int, int, int]:
     return mismatches, insertions, deletions
 
 
-def find_anchor(pattern: str, sequence: str, max_edits: int = 3, search_start: int = 0, search_end: int | None = None) -> AnchorMeasurement | None:
+def find_anchor(pattern: str, sequence: str, max_edits: int = 3, search_start: int = 0, search_end: int | None = None, *, primer: bool = False) -> AnchorMeasurement | None:
     """Find a complete anchor with Sassy's native SIMD edit-distance search."""
     pattern = pattern.upper()
     sequence = sequence.upper()
@@ -65,7 +65,8 @@ def find_anchor(pattern: str, sequence: str, max_edits: int = 3, search_start: i
                                  sequence.find(pattern, exact_start + 1, search_end) >= 0)
     # Short flanks cannot tolerate the same absolute error count as a 20--25 bp
     # primer without becoming non-specific.
-    max_edits = min(max_edits, max(1, len(pattern) // 5))
+    if not primer:
+        max_edits = min(max_edits, max(1, len(pattern) // 5))
     offset = max(0, search_start)
     window = sequence[offset:search_end]
     if len(window) < len(pattern) - max_edits:
@@ -213,7 +214,7 @@ def _mapped_window(original_sequence, original_quality, reverse, reference_start
         anchors.append(anchor)
     left, right = anchors
     spanning = False
-    if left and right and left.end <= right.start:
+    if left and right and not left.ambiguous and not right.ambiguous and left.end <= right.start:
         product_start = left.start - (repeat_start - (left.end - left.start))
         product_end = right.end + len(reference_sequence) - repeat_end - (right.end - right.start)
         spanning = product_start >= 0 and product_end <= len(sequence) and "H" not in cigar
@@ -325,19 +326,23 @@ def reference_nonrepeat_lengths(loci, contexts):
     return {name: tuple(sorted(values)) if None not in values else () for name, values in lengths.items()}
 
 
-def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Sequence[int] | None = None, source: str = "assembly", sequence_id: str | None = None, max_anchor_edits: int = 3, round_tolerance: float = 0.25, calibrated_product_size_bp: int | None = None, reference_nonrepeat_bp: tuple[int, ...] | None = None) -> LocusMeasurement:
+def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Sequence[int] | None = None, source: str = "assembly", sequence_id: str | None = None, max_anchor_edits: int = 3, round_tolerance: float = 0.25, calibrated_product_size_bp: int | None = None, reference_nonrepeat_bp: tuple[int, ...] | None = None, *, max_primer_mismatches: int | None = None) -> LocusMeasurement:
     """Measure a locus from independently verified anchors in a sequence."""
     sequence = sequence.upper()
     quality = _quality_text(qualities)
     if quality is not None and len(quality) != len(sequence):
         raise ValueError("Locus sequence and quality lengths differ")
+    primer_edits = max_anchor_edits if max_primer_mismatches is None else max_primer_mismatches
+    if primer_edits < 0:
+        raise ValueError("Primer mismatch limit must be nonnegative")
+    forward_pattern, reverse_pattern = locus_model.forward_primer, revcomp(locus_model.reverse_primer)
     if len(sequence) <= 512:
         # Batch only plausible non-exact anchors; exact products launch no
         # subprocess. This reuses the existing Sassy batch/cache implementation.
         pending = {}
-        for pattern in (locus_model.forward_primer, revcomp(locus_model.reverse_primer),
-                        locus_model.left_flank_sequence, locus_model.right_flank_sequence):
-            edits = min(max_anchor_edits, max(1, len(pattern) // 5))
+        for pattern, edits in ((forward_pattern, primer_edits), (reverse_pattern, primer_edits),
+                               (locus_model.left_flank_sequence, max_anchor_edits),
+                               (locus_model.right_flank_sequence, max_anchor_edits)):
             if (pattern and set(pattern) <= set("ACGT") and pattern not in sequence
                     and regex.search(f"(?:{pattern}){{e<={edits}}}", sequence)):
                 pending.setdefault(edits, []).append(pattern.encode("ascii"))
@@ -346,11 +351,14 @@ def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Se
             if prime:
                 for edits, patterns in pending.items():
                     prime(patterns, [sequence.encode("ascii")], edits)
-    forward = find_anchor(locus_model.forward_primer, sequence, max_anchor_edits)
-    reverse = find_anchor(revcomp(locus_model.reverse_primer), sequence, max_anchor_edits, forward.end) if forward else None
+    def find_primer(pattern, start=0, end=None):
+        return find_anchor(pattern, sequence, primer_edits, start, end, primer=max_primer_mismatches is not None)
+
+    forward = find_primer(forward_pattern)
+    reverse = find_primer(reverse_pattern, forward.end) if forward else None
     if forward and forward.ambiguous and reverse:
         # An alternative start beyond the selected end cannot form this pair.
-        forward = find_anchor(locus_model.forward_primer, sequence, max_anchor_edits, 0, reverse.start)
+        forward = find_primer(forward_pattern, 0, reverse.start)
     product_start = forward.start if forward else None
     product_end = reverse.end if reverse else None
     inner_start = forward.end if forward else 0
@@ -373,8 +381,7 @@ def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Se
             candidate = find_anchor(right_pattern[:21], sequence, min(2, max_anchor_edits),
                                     left.end if left else inner_start, inner_end)
             if (candidate and inner_end - candidate.start < len(right_pattern)
-                    and not find_anchor(revcomp(locus_model.reverse_primer), sequence,
-                                        max_anchor_edits, candidate.end, inner_end)):
+                    and not find_primer(reverse_pattern, candidate.end, inner_end)):
                 right, right_pattern, partial_flanks = candidate, right_pattern[:21], True
     if left and left.ambiguous and right:
         left = find_anchor(left_pattern, sequence, min(2, max_anchor_edits) if left_pattern != locus_model.left_flank_sequence else max_anchor_edits,
@@ -398,7 +405,7 @@ def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Se
     # Weak fuzzy anchors still require the expected range; truncated flanks
     # always require the stronger check, including for in-range measurements.
     flanks_resolved = bool(
-        left and right and flank_repeat_length is not None
+        left and right and not left.ambiguous and not right.ambiguous and flank_repeat_length is not None
         and flank_repeat_length >= 0
         and (not partial_flanks or strong_flanks)
         and (
@@ -415,7 +422,11 @@ def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Se
     repeat_length = len(repeat_sequence) if repeat_start is not None else None
     raw_count = None
     method = ""
-    if forward and reverse and repeat_length is not None:
+    ambiguous_product = bool(forward and reverse and (forward.ambiguous or reverse.ambiguous)
+                             and calibrated_product_size_bp is None)
+    if ambiguous_product:
+        method = "ambiguous_primer_pair"
+    elif forward and reverse and repeat_length is not None:
         # Match assembly PCR/MLVA_finder: primer indels do not change the
         # calibrated product size, which uses the configured primer lengths.
         product_size = calibrated_product_size_bp
@@ -476,12 +487,14 @@ def measure_locus_product(sequence: str, locus_model: Locus, qualities: str | Se
         status, failure = "REPEAT_INFORMATIVE", None
     elif forward or reverse or left or right:
         status = "PRESENCE_ONLY"
-        failure = ("reference nonrepeat length is unavailable or ambiguous" if method == "unresolved_flank_calibration"
+        failure = ("equally good primer pairs give competing product boundaries" if ambiguous_product
+                   else "repeat flank has competing boundary positions" if boundary_ambiguous
+                   else "reference nonrepeat length is unavailable or ambiguous" if method == "unresolved_flank_calibration"
                    else "insufficient anchors to measure the repeat interval")
     else:
         status, failure = "ANCHOR_FAILURE", "no complete locus anchors were identified"
-    product_sequence = sequence[product_start:product_end] if product_start is not None and product_end is not None else ""
-    product_quality = quality[product_start:product_end] if quality is not None and product_start is not None and product_end is not None else None
+    product_sequence = sequence[product_start:product_end] if not ambiguous_product and product_start is not None and product_end is not None else ""
+    product_quality = quality[product_start:product_end] if quality is not None and product_sequence else None
     return LocusMeasurement(locus_model.locus_id, sequence_id, source, product_start, product_end, forward.start if forward else None, forward.end if forward else None, reverse.start if reverse else None, reverse.end if reverse else None, repeat_start, repeat_end, repeat_length, unit_length, raw_count, called, forward.identity if forward else None, reverse.identity if reverse else None, motif_identity, likelihoods, confidence, status, failure, forward, reverse, credible, second_allele, second_probability, product_sequence, product_quality, repeat_sequence, method,
                             {"repeat_sigma": sigma,
                              "boundary_ambiguous": boundary_ambiguous,

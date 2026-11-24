@@ -8,21 +8,34 @@ The main outputs are an MLVA fingerprint, per-locus calls and evidence, and a
 self-contained HTML report. Reference databases add alignment-based reference support using nucleotide
 variation and VNTR repeat-length evidence.
 
+`mlvamaps call` uses landmark distances by default for FASTQ inputs. Replicated
+flank-to-flank spans give a count on the panel's allele scale when the observed
+references agree on the calibration. Reads ending inside the repeat can supply
+a lower bound. A chain through an interruption supplies a conditional prediction.
+Short reads that end inside a flank can also supply a direct count when unique
+junction words locate both ends of the repeat and the spanning sequences agree.
+Each FASTQ result includes `landmark_distances.tsv` for auditing the decision.
+[Method and benchmarks](docs/workflows/landmark-distances.md)
+
 ```mermaid
 flowchart TD
     CLI[mlvamaps call] --> Route{Input selector}
-    Route -->|sr or short-reads directory| SR[Short-read recovery]
-    Route -->|FASTQ file| LR[Long-read recovery]
-    Route -->|FASTA file| AS[Assembly PCR and product selection]
-    DB[Database panel and observed locus sequences] --> SR
-    DB --> LR
-    SR --> Shared[Shared molecule measurement and allele inference]
-    LR --> Shared
-    Shared --> Calls[Calls and MLVA fingerprint]
+    Route -->|Paired or single short reads| QC[FASTQ quality filtering]
+    Route -->|Long reads| QC
+    Route -->|Assembly FASTA| AS[Primer PCR and calibrated product sizing]
+    QC --> LM[Landmark spans, short-read junctions and partial-read bounds]
+    QC --> Map[Map to observed references and gather molecule evidence]
+    DB[Reference panel and observed locus sequences] --> LM
+    DB --> Map
+    LM --> Decide[Prefer calibrated direct spans and check for conflicts]
+    Map -->|Supported fallback| Decide
+    Decide -->|Accepted count| Calls[Calls and fingerprint]
+    Decide -->|Conditional sizes, bounds or conflicts| Audit[Per-locus evidence]
     AS --> Calls
-    Shared -->|Reuse observed-reference alignments| Typing[Reference classification]
-    AS -->|With database: align selected products| Typing
+    Map --> Typing[Reference classification]
+    AS -->|With database| Typing
     Calls --> Report[Profile comparison and HTML report]
+    Audit --> Report
     Typing --> Report
 ```
 
@@ -54,8 +67,9 @@ with reference bases.
 FASTQ calls prioritize supported counts over completeness. `repeat_count` and
 `repeat_count_raw` are blank when a count is withheld; `predicted_repeat_count`
 and `predicted_repeat_count_raw` retain the diagnostic estimate. `call_accepted`
-and `call_rejection_reason` record the decision. Direct measurements or supported
-reconstruction must meet the existing depth, model-support and margin criteria.
+and `call_rejection_reason` record the decision. The landmark decision requires
+replicated agreeing measurements. Fallback molecule and reconstruction calls
+use their depth, model-support and margin criteria.
 Low-depth, prior-only, partial/unbounded, conflicting and indirect estimates stay
 out of fingerprints and repeat distances. Presence and observed depth remain
 available. These thresholds are not calibrated accuracy guarantees; assembly
@@ -86,7 +100,7 @@ Novel measured alleles remain callable.
 The same alignments and molecule-level repeat measurements inform reference
 classification, preserving equivalent references and unresolved evidence.
 
-FASTQ runs also write `genotype_evidence.tsv` with explicit `EXACT`, `ESTIMATED`,
+FASTQ runs also write `genotype_evidence.tsv` with explicit `EXACT`, `DIRECT_SPAN`, `CONDITIONAL_CHAIN`, `CONDITIONAL_FRAGMENT_RANGE`, `ESTIMATED`,
 `LOWER_BOUND`, `UNRESOLVED`, `AMBIGUOUS_LOCUS`, and `POSSIBLE_MIXTURE` statuses,
 plus independently supported observed products in `sequence_alleles.tsv`.
 Legacy `PASS` is not equivalent to `EXACT`. Scores and reported observation
@@ -233,8 +247,10 @@ blank. Diagnostic predictions remain in the per-locus tables. See the
 [output reference](docs/reference/outputs.md) for evidence and diagnostic files.
 Re-run existing samples into a fresh output directory to apply this policy;
 successful short-read batch samples resume by default, so use `--force` when
-reusing their output directory. Matched-cohort validation is still needed to
-measure any improvement in concordance.
+reusing their output directory. To compare the same samples across workflows,
+run the [matched-cohort audit](docs/workflows/fastq.md#assembly-and-fastq-concordance).
+It reports how often FASTQ returns a count, how often paired counts agree, and
+how many samples have complete matching fingerprints.
 
 Single-input calls write directly to the requested output directory. Directory
 and manifest calls write each sample under `OUTDIR/<sample_id>/` and place only

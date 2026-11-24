@@ -363,7 +363,12 @@ def _infer_measurements(evidence, loci, sample_id, technology, thresholds,
             if candidate not in (None, "") and math.isfinite(float(candidate)) and float(candidate) >= 0:
                 states.add(normalize_allele(candidate))
                 consensus_status = "candidate_only"
-            states = sorted(states)
+            # Grid keys merge floating-point copies of neighboring states, but
+            # rounding a measured center before applying the panel tolerance
+            # can move it across a strict integer/half-allele boundary.
+            observed_centers = {normalize_allele(raw): raw for raw, _ in counts
+                                if raw >= 0 and normalize_allele(raw) != raw}
+            states = sorted(observed_centers.get(state, state) for state in states)
             if len(states) * len(counts) > thresholds.maximum_likelihood_cells:
                 limited = "likelihood_cell_limit"
             if limited:
@@ -825,6 +830,16 @@ def finalize_repeat_count_calls(calls, evidence, loci, contexts, thresholds=None
             raise ValueError(f"Locus {locus.locus_id}: invalid final repeat count {value!r}")
         if call.get("repeat_count_raw") in (None, ""):
             call["repeat_count_raw"] = value
+        if source in {"joint_measurement_likelihood", "reconstructed_product"}:
+            # A short allele can be preferentially spanned while a longer allele
+            # contributes only terminal reads. Count each fragment once.
+            conflicting_bounds = {
+                row.molecule_id for row in usable
+                if (bound := row.metadata.get("repeat_lower_bound")) is not None
+                and math.isfinite(bound) and bound > 0
+                and legacy_round_repeat_count(bound, round_tolerance) > value
+            }
+            call["conflicting_bound_support"] = len(conflicting_bounds)
         distribution = [(float(state), float(probability)) for state, probability in
                         (entry.split(":") for entry in call.get("candidate_distribution", "").split(";") if entry)]
         alternative = sorted(((state, probability) for state, probability in distribution if state != float(value)),
@@ -876,6 +891,8 @@ def finalize_repeat_count_calls(calls, evidence, loci, contexts, thresholds=None
             reason = "The upper repeat length is unresolved; a lower bound is not a count."
         elif call.get("computational_fallback"):
             reason = "Inference was limited: " + str(call["computational_fallback"])
+        elif call.get("conflicting_bound_support", 0) >= max(1, thresholds.minimum_molecules):
+            reason = "Independent partial molecules span more repeats than the selected allele allows."
         elif call["status"] == "mixed" or call.get("possible_secondary"):
             reason = "Competing alleles do not support a single repeat count."
         elif call.get("consensus_status") in {"disagrees", "resolved_ambiguity"}:
@@ -918,10 +935,11 @@ CONFIDENCE_FIELDS = ["predicted_repeat_count", "predicted_repeat_count_raw", "ca
                      "estimate_source", "genotype_status", "model_support", "data_evidence_confidence",
                      "second_best_support", "repeat_interval_low", "repeat_interval_high",
                      "candidate_grid_low", "candidate_grid_high", "upper_unbounded", "finite_length_support",
-                     "paired_span_support", "partial_bound_support", "repeat_rich_mate_support",
+                     "paired_span_support", "partial_bound_support", "conflicting_bound_support", "repeat_rich_mate_support",
                      "length_model_status", "length_null_fraction",
                      "pair_rescue_support", "pair_rescue_boundary_support",
                      "pair_rescue_calibration_source", "pair_rescue_status",
+                     "landmark_status", "landmark_direct_molecules", "landmark_conditional_repeat", "landmark_repeat_lower_bound",
                      "independent_support", "prior_only", "computational_fallback", "confidence_reason"]
 ESTIMATION_FIELDS = ["estimation_method", "estimation_reason", "estimate_support"]
 
@@ -930,6 +948,7 @@ COMMON_LOCUS_CALL_FIELDS = [
     "sample", "locus", "repeat_count", "status", "confidence",
     "best_probability", "second_best_probability", "margin", "molecule_support", "presence_support",
     "direct_product_support", "full_span_support", "junction_support",
+    "left_anchor_support", "right_anchor_support", "both_anchor_support",
     "best_candidate_repeat", "candidate_distribution", "technology",
     "dominant_repeat", "secondary_repeat", "dominant_fraction", "secondary_fraction",
 ] + ESTIMATION_FIELDS
