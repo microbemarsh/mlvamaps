@@ -57,9 +57,6 @@ def version_worker(source, arguments, output, ablation=""):
     elif ablation == "no_motif_refinement":
         import mlvamaps.long_read_evidence as module
         module.refine_repeat_sequence = lambda *args: ({}, "")
-    elif ablation == "no_partial_bounds":
-        import mlvamaps.short_read_evidence as module
-        module.partial_repeat_lower_bound = lambda *args: None
     elif ablation == "no_short_assembly":
         arguments = [*arguments, "--short-no-assembly"]
 
@@ -85,9 +82,8 @@ def version_worker(source, arguments, output, ablation=""):
             result["stage_metrics"] = {row["metric"]: float(row["value"]) for row in csv.DictReader(handle, delimiter="\t")}
     result["artifact_sha256"] = {name: file_sha256(root / name) for name in (
         "calls.tsv", "common_locus_calls.tsv", "genotype_evidence.tsv", "sequence_alleles.tsv",
-        "mlva_fingerprint.tsv", "locus_snps.tsv", "molecule_candidate_evidence.tsv",
-        "locus_group_calls.tsv", "library_insert_distribution.tsv",
-        "overlap_fragment_calibration.tsv", "joint_pair_diagnostics.tsv") if (root / name).exists()}
+        "mlva_fingerprint.tsv", "molecule_candidate_evidence.tsv", "landmark_distances.tsv")
+        if (root / name).exists()}
     Path(output).write_text(json.dumps(result, indent=2) + "\n")
 
 
@@ -214,11 +210,9 @@ def compare_versions(args, fixture):
         target.mkdir(parents=True)
         arguments = list(argv)
         arguments[arguments.index("-o") + 1] = str(target / "calls")
-        arguments.extend(["--keep-intermediates", "--debug-disagreements"])
+        arguments.append("--keep-intermediates")
         if args.max_candidates:
             arguments.extend(["--fastq-max-candidates", str(args.max_candidates)])
-        if args.max_likelihood_cells:
-            arguments.extend(["--fastq-max-likelihood-cells", str(args.max_likelihood_cells)])
         spec, measurement = target / "arguments.json", target / "measurement.json"
         spec.write_text(json.dumps(arguments))
         environment = dict(os.environ, PYTHONPATH=source)
@@ -343,17 +337,16 @@ def main():
     parser.add_argument("--workdir", type=Path, help="Retain FASTQs, outputs and fresh-process measurements; requires an empty directory")
     parser.add_argument("--challenge", action="store_true", help="Include deterministic difficult synthetic loci")
     parser.add_argument("--ablations", nargs="*", default=[],
-                        choices=("no_error_model", "no_motif_refinement", "no_partial_bounds", "no_short_assembly"))
+                        choices=("no_error_model", "no_motif_refinement", "no_short_assembly"))
     parser.add_argument("--layouts", nargs="+", choices=("paired", "shotgun", "long"),
                         default=["paired", "shotgun", "long"])
     parser.add_argument("--sample-mode", choices=("isolate", "metagenome"), default="isolate")
     parser.add_argument("--max-candidates", type=int, help="Apply the same candidate budget to both sources")
-    parser.add_argument("--max-likelihood-cells", type=int, help="Apply the same likelihood cell budget to both sources")
     args = parser.parse_args()
     if args.repetitions < 1 or args.copies < 1:
         parser.error("repetitions and copies must be positive")
-    if any(value is not None and value < 1 for value in (args.max_candidates, args.max_likelihood_cells)):
-        parser.error("candidate and likelihood-cell limits must be positive")
+    if args.max_candidates is not None and args.max_candidates < 1:
+        parser.error("candidate limit must be positive")
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
     fixture = runpy.run_path(str(root / "tests/test_fastq_assembly_concordance.py"))

@@ -1,92 +1,59 @@
 # Allele calling and profiles
 
-## Read-level predictions
+## How a FASTQ count is made
 
-Every complete read in a mapping-derived product group receives:
+FASTQ and assembly counts use one sizing rule. An assembly supplies a
+primer-to-primer product from its contigs; a FASTQ sample rebuilds one from its
+reads. Either way the product goes through Sassy PCR, the MLVA_finder
+product-size formula (configured primer lengths, so primer indels do not shift
+the size), the 100-repeat ceiling and `--assembly-round-tolerance` rounding.
 
-- Best integer or half-unit repeat count and probability.
-- Alternate repeat count and probability.
-- Its unrounded repeat-count measurement and quality-derived uncertainty.
-- Variant membership.
-- Representative-relative substitution and indel counts.
-- Evidence weight.
+For each FASTQ locus the product is the first of these with at least
+`--min-depth` supporting molecules (`--short-min-informative-molecules` for
+Illumina; default 3):
 
-For the default assembly-equivalent FASTQ convention, the raw observation is
-calculated from the complete primer-bounded product using the same panel
-calibration as an assembly product. Historical assembly rounding supplies the
-measurement center used by the probabilistic caller. Both the raw value and
-the rounded measurement center are retained for auditability.
+1. A POA consensus of complete products (reads or merged pairs containing both
+   primers) whose measured allele is within one repeat unit of the most common
+   one.
+2. A short-read local assembly of the locus's recruited fragments.
+3. A POA consensus of mapped locus windows, which corrects primer-site read
+   errors.
 
-Reads with more edits receive less weight. These records are written to
-`read_level_allele_predictions.tsv`.
-
-## Locus posterior
-
-The primary FASTQ caller maps molecules to observed database loci and measures
-primer-bounded products, resolved repeat flanks, or supported local assemblies.
-Only measured molecule counts contribute the primary allele likelihoods. Reference mapping
-without a measurement establishes presence. Measurements can introduce alleles
-outside the reference catalog. A separate fallback reports an explicitly labelled
-`ESTIMATED` count when direct sizing is unresolved: first use competing measured
-observations, then flank-supported repeat-spanning CIGAR evidence, then a
-reference-conditioned approximation from partial mappings. Estimates do not
-become measured molecule evidence for reference classification.
-
-Independent molecules contribute to the locus posterior. Duplicate reference
-contexts and two mates from one fragment do not multiply support. Conflicting
-measurements of one molecule retain competing likelihoods without extra votes. The shared primary results are
-recorded in `common_locus_calls.tsv` and projected into `allele_calls.tsv`,
-`calls.tsv`, and fingerprints. SPOARS and read-level predictions remain
-confirmation outputs; they do not replace the shared primary call.
+Two mates and repeated reference alignments count as one molecule. A molecule
+whose own measurements disagree contributes no allele. Measured alleles outside
+the reference catalog, including half alleles, are kept.
 
 ## Status logic
 
-Primary statuses distinguish called, low-coverage, ambiguous, mixed,
-detected-but-unresolved, and not-found loci. The minimum independent support
-defaults to three: `--min-depth` for long reads and
-`--short-min-informative-molecules` for Illumina. Low-depth predictions remain
-visible in diagnostic fields, with a blank primary count.
-A likelihood-based call is ambiguous when the leading probability fails its configured threshold
-or leads the next allele by less than 0.2.
+| Status | Rule |
+| --- | --- |
+| `PASS` | A product was sized and enough molecules support it. |
+| `LOW_DEPTH` | A complete-product consensus was sized but has too few molecules; the value is in `predicted_repeat_count` and `repeat_count` is blank. |
+| `PRESENT_COUNT_UNKNOWN` | Reads are present but no product could be rebuilt or the product failed PCR; `evidence` says why. |
+| `ESTIMATED` | Paired short reads, no product: read-pair length model. Count filled only when its whole 95% interval is one allele; otherwise blank, with `predicted_repeat_count` and `repeat_interval_low`/`repeat_interval_high`. |
+| `NOT_FOUND` | No reads at the locus. |
 
-Mixture detection uses independently measured molecule winners. A secondary
-allele needs at least 20% of informative molecules and at least two molecules
-for long reads or three for Illumina. Reference classification separately uses
-isolate support or mixture EM according to `--sample-mode`.
+There is no mixture status. As with an assembler, the majority product is called
+and the next allele appears in `secondary_alleles` and `allele_distribution`.
+`allele_confidence` is the share of complete-product molecules at the called
+allele; it is an observed fraction, not a calibrated probability. Reference
+classification separately uses isolate support or mixture EM according to
+`--sample-mode`.
 
-`ESTIMATED` retains the best available approximation at low confidence, including
-ambiguous measured calls. `estimation_method`, `estimation_reason`, and
-`estimate_support` explain its source, uncertainty, and molecule support.
-Partial-mapping estimates are limited to supported catalog alleles. Duplicate
-reference matches do not multiply support, and repeat-only cross-mappings do
-not qualify for an alignment estimate.
+`landmark_distances.tsv` reports physical tract lengths from landmark words. It
+is diagnostic and does not change calls. [Landmark evidence](../workflows/landmark-distances.md)
 
-`mlvamaps call` first considers calibrated direct landmark spans on FASTQs.
-A direct landmark measurement uses replicated distances. A model probability
-is available only when the molecule model also fitted that allele. A supported
-chain alone can supply a conditional prediction. Explicit graph conflicts withhold
-the point count. [Landmark evidence](../workflows/landmark-distances.md)
-
-`PRESENT_COUNT_UNKNOWN` retains the presence classification when sample sizing
-is unidentifiable. The shared finalizer accepts resolved measured or reconstructed
-counts after support, ambiguity and conflict checks. Without an agreeing supported
-consensus, the selected measured allele must also meet the configured independent
-molecule support and dominance fraction. Other predictions, including eligible
-priors, remain in `predicted_repeat_count` and `predicted_repeat_count_raw`;
-`call_accepted` and `call_rejection_reason` record the decision. Prior-only values
-have zero sample-evidence confidence and are excluded from biological comparisons.
-Missing data are never zero-filled. `presence_support` records detected molecules and
-`molecule_support` records informative molecules in the common table. The
-probabilities describe model support, not a calibrated probability of correctness.
+Missing data are never zero-filled. `presence_support` records detected
+molecules and `molecule_support` records molecules supporting the product.
 
 ## Fingerprints
 
 `mlva_fingerprint.tsv` contains one row with one column per panel locus.
 `mlva_fingerprint_probabilistic.tsv` contains long-form repeat counts and
 posterior values.
-Only accepted FASTQ counts populate the fingerprint. Diagnostic predictions are
-retained in the probabilistic and per-locus tables. The HTML report presents every
-panel locus, with withheld predictions separated from accepted counts.
+Only `PASS` FASTQ counts populate the fingerprint. `predicted_repeat_count` is
+kept in the per-locus tables. The HTML report presents every panel locus, with
+withheld values separated from accepted counts.
 
 Assembly calls use the same fingerprint shape and historical integer/half-unit
 rounding convention. Product selection follows the MLVA_finder-compatible rule
@@ -127,7 +94,8 @@ The exact-match confidence reported alongside distance is:
     {|C(q,p)|}.
 ```
 
-When per-locus FASTQ probability distributions are available, mlvamaps also
+When per-locus allele distributions are available (for FASTQ, the observed
+allele shares in `allele_distribution`), mlvamaps also
 calculates the mean negative log likelihood over the subset \(S\) of compared
 loci that have a distribution.
 

@@ -245,8 +245,6 @@ def _resolve_panel_option(
 
 
 def _resolve_call_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    if (args.short_insert_mean is None) != (args.short_insert_sd is None):
-        parser.error("--short-insert-mean and --short-insert-sd must be supplied together")
     if not math.isfinite(args.missing_locus_min_depth) or args.missing_locus_min_depth <= 0:
         parser.error("--missing-locus-min-depth must be finite and positive")
     if not math.isfinite(args.missing_locus_min_fraction) or not 0 < args.missing_locus_min_fraction <= 1:
@@ -448,21 +446,14 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
     call.add_argument("--short-min-pair-retention", type=_fraction, default=0.5)
     call.add_argument("--short-min-mapq", type=_nonnegative_int, default=0)
     call.add_argument("--short-min-spanning-pairs", type=_nonnegative_int, default=2)
-    call.add_argument("--short-confidence-threshold", type=_fraction, default=0.8)
-    call.add_argument("--short-insert-mean", type=_positive_float, metavar="BP",
-                      help="Independently calibrated library fragment-length mean; requires --short-insert-sd")
-    call.add_argument("--short-insert-sd", type=_positive_float, metavar="BP",
-                      help="Library fragment-length standard deviation; enables labelled pair-length estimates")
     call.add_argument("--short-fragment-bounds", nargs=2, type=_positive_int, metavar=("MIN_BP", "MAX_BP"),
                       help="Physical limits for every fragment in a paired isolate library with intact 5' ends. "
                            "Reports conditional tract sizes. Percentiles or expected insert sizes are unsuitable.")
     call.add_argument("--short-no-assembly", action="store_true",
-                      help="Use read mapping and molecule likelihoods without local assembly or consensus reconstruction")
+                      help="Skip short-read local assembly; only reads spanning a whole product can be called")
     call.add_argument("--short-max-candidate-repeat-count", type=_positive_int, default=100)
     call.add_argument("--fastq-max-candidates", type=_positive_int, default=2048,
                       help="Maximum statistical allele states per locus (default: %(default)s)")
-    call.add_argument("--fastq-max-likelihood-cells", type=_positive_int, default=262144,
-                      help="Bound observation-by-allele inference arrays (default: %(default)s)")
     call.add_argument("--fastq-max-refinement-reads", type=_positive_int, default=100,
                       help="Maximum independent reads used for consensus correction (default: %(default)s)")
     call.add_argument("--fastq-max-alignment-bases", type=_positive_int, default=10000,
@@ -514,27 +505,6 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
         help="Optional minimap2 -x preset for competitive long-read recruitment",
     )
     call.add_argument(
-        "--recruitment-min-identity",
-        type=_fraction,
-        default=0.9,
-        help="Minimum recruitment alignment identity (default: %(default)s)",
-    )
-    call.add_argument(
-        "--recruitment-min-aligned-bp",
-        type=_positive_int,
-        default=100,
-        help="Minimum aligned bases for locus presence (default: %(default)s)",
-    )
-    call.add_argument(
-        "--recruitment-min-locus-margin",
-        type=_nonnegative_int,
-        default=10,
-        help=(
-            "Minimum alignment-score lead over the next-best locus "
-            "(default: %(default)s)"
-        ),
-    )
-    call.add_argument(
         "--taxon-screen-index",
         metavar="DEACON_IDX",
         help=(
@@ -565,43 +535,8 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
         type=_positive_int,
         default=3,
         help=(
-            "Minimum independent informative molecules for an accepted long-read count "
+            "Minimum molecules supporting the rebuilt product for an accepted count "
             "(default: %(default)s)"
-        ),
-    )
-    call.add_argument("--min-posterior", type=float, default=0.75)
-    call.add_argument(
-        "--repeat-range-tolerance",
-        type=_nonnegative_float,
-        default=1.0,
-        metavar="REPEATS",
-        help=(
-            "Allowed repeat-count distance beyond expected locus bounds before "
-            "setting OUT_OF_RANGE (default: %(default)s)"
-        ),
-    )
-    call.add_argument(
-        "--max-confidence-depth",
-        type=_positive_float,
-        default=25.0,
-        help=(
-            "Cap on effective primary-read evidence used to sharpen allele "
-            "confidence (default: %(default)s)"
-        ),
-    )
-    call.add_argument(
-        "--min-mixture-fraction",
-        type=_fraction,
-        default=0.01,
-        help="Minimum EM-estimated fraction for a meaningful variant (default: %(default)s)",
-    )
-    call.add_argument(
-        "--min-secondary-reads",
-        type=_positive_int,
-        default=2,
-        help=(
-            "Minimum reads required to promote a secondary variant from "
-            "candidate to confirmed (default: %(default)s)"
         ),
     )
     call.add_argument(
@@ -633,41 +568,6 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
         help="Minimum observed loci for model-supported mapping classification (default: 2)",
     )
     call.add_argument(
-        "--no-locus-mapping",
-        action="store_true",
-        help="Skip minimap2 representative mapping and SNP evidence generation",
-    )
-    call.add_argument(
-        "--min-mapping-quality",
-        type=_nonnegative_int,
-        default=0,
-        help="Minimum minimap2 MAPQ used for locus mapping evidence (default: %(default)s)",
-    )
-    call.add_argument(
-        "--min-base-quality",
-        type=_nonnegative_int,
-        default=20,
-        help="Minimum base quality used for coverage and SNP evidence (default: %(default)s)",
-    )
-    call.add_argument(
-        "--min-snp-depth",
-        type=_positive_int,
-        default=3,
-        help="Minimum quality-filtered depth for a SNP call (default: %(default)s)",
-    )
-    call.add_argument(
-        "--min-snp-alternate-reads",
-        type=_positive_int,
-        default=2,
-        help="Minimum reads supporting a non-reference SNP allele (default: %(default)s)",
-    )
-    call.add_argument(
-        "--min-snp-frequency",
-        type=_fraction,
-        default=0.2,
-        help="Minimum non-reference allele frequency for a SNP call (default: %(default)s)",
-    )
-    call.add_argument(
         "-t",
         "--threads",
         type=int,
@@ -679,11 +579,6 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
         help="Optional minimap2 -x preset for assembly read-depth mapping",
     )
     call.add_argument("--quiet", action="store_true", help="Suppress live progress updates")
-    call.add_argument(
-        "--debug-disagreements",
-        action="store_true",
-        help="Write read- and locus-level mapping versus measurement audit TSVs",
-    )
 
     call.add_argument("--advanced", action="help", help="Show all options and exit")
     if not advanced:
@@ -907,7 +802,6 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
 def _fastq_limits(args):
     from .allele_inference import InferenceThresholds
     return InferenceThresholds(maximum_candidates=args.fastq_max_candidates,
-        maximum_likelihood_cells=args.fastq_max_likelihood_cells,
         maximum_refinement_reads=args.fastq_max_refinement_reads,
         maximum_sequence_length=args.fastq_max_alignment_bases)
 
@@ -933,10 +827,6 @@ def _run_single_input(
             min_qscore=args.min_qscore,
             max_primer_mismatches=args.max_primer_mismatches,
             min_depth=args.min_depth,
-            min_posterior=args.min_posterior,
-            repeat_range_tolerance=args.repeat_range_tolerance,
-            min_mixture_fraction=args.min_mixture_fraction,
-            min_secondary_reads=args.min_secondary_reads,
             inference_limits=_fastq_limits(args),
             minimap2_bin=args.minimap2_bin,
             missing_locus_min_depth=args.missing_locus_min_depth,
@@ -946,42 +836,25 @@ def _run_single_input(
             reference_metadata_path=args.reference_metadata,
             taxon_min_loci=args.taxon_min_loci,
             taxon_identification=args.taxon_identification,
-            locus_mapping=not args.no_locus_mapping,
-            min_mapping_quality=args.min_mapping_quality,
-            min_base_quality=args.min_base_quality,
-            min_snp_depth=args.min_snp_depth,
-            min_snp_alternate_reads=args.min_snp_alternate_reads,
-            min_snp_frequency=args.min_snp_frequency,
             threads=args.threads,
             show_progress=not args.quiet,
             sample_mode=args.sample_mode,
             assembly_round_tolerance=args.assembly_round_tolerance,
-            max_confidence_depth=args.max_confidence_depth,
             recruitment_preset=args.recruitment_preset or {
                 "ont": "map-ont", "ont-hq": "lr:hq", "hifi": "map-hifi",
                 "accurate-long": "map-hifi",
             }.get(args.read_technology),
-            recruitment_min_identity=args.recruitment_min_identity,
-            recruitment_min_aligned_bp=args.recruitment_min_aligned_bp,
-            recruitment_min_locus_margin=args.recruitment_min_locus_margin,
-            debug_disagreements=args.debug_disagreements,
             taxon_screen_index=args.taxon_screen_index,
             taxon_screen_abs_threshold=args.taxon_screen_abs_threshold,
             taxon_screen_rel_threshold=args.taxon_screen_rel_threshold,
             deacon_bin=args.deacon_bin,
         )
         print(f"Wrote easy MLVA calls to {result['calls']}")
-        print(f"Wrote detailed allele evidence to {result['allele_calls']}")
         print(f"Wrote individual locus repeat counts to {result['repeat_counts']}")
-        print(f"Wrote mapped VNTR variant groups to {result['mapped_variant_table']}")
-        print(f"Wrote EM variant abundance estimates to {result['mixture_abundance']}")
-        print(f"Wrote mapped read-group evidence to {result['mapped_read_memberships']}")
+        print(f"Wrote per-locus product evidence to {result['common_locus_calls']}")
         if args.profiles or args.database:
             print(f"Wrote ranked profile matches to {result['profile_matches']}")
             print(f"Wrote per-locus profile comparisons to {result['profile_match_loci']}")
-        if not args.no_locus_mapping:
-            print(f"Wrote locus mapping summaries to {result['mapping_summary']}")
-            print(f"Wrote locus SNP evidence to {result['mapping_snps']}")
         print(f"Wrote report to {result['report']}")
         if args.database:
             print(f"Wrote reference matches to {result['mapping_reference_matches']}")
@@ -1062,15 +935,12 @@ def _run_short_input(
         minimap2_bin=args.minimap2_bin,
         short_min_mapping_quality=args.short_min_mapq,
         short_min_spanning_pairs=args.short_min_spanning_pairs,
-        short_confidence_threshold=args.short_confidence_threshold,
         max_primer_mismatches=args.max_primer_mismatches,
         short_max_candidate_repeat_count=args.short_max_candidate_repeat_count,
         short_consider_secondary=not args.no_short_secondary_alignments,
-        short_insert_mean=args.short_insert_mean, short_insert_sd=args.short_insert_sd,
         short_fragment_bounds=args.short_fragment_bounds,
         short_no_assembly=args.short_no_assembly,
         inference_limits=_fastq_limits(args),
-        min_mixture_fraction=args.min_mixture_fraction, min_secondary_reads=args.min_secondary_reads,
         assembly_round_tolerance=args.assembly_round_tolerance,
         missing_locus_min_depth=args.missing_locus_min_depth,
         missing_locus_min_fraction=args.missing_locus_min_fraction,

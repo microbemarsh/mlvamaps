@@ -11,13 +11,13 @@ def test_call_help(flags, capsys):
     output = capsys.readouterr().out
     for option in ("--input", "--panel", "--database", "--output", "--threads", "--advanced"):
         assert option in output
-    for option in ("--min-posterior", "--minimap2-bin", "--short-min-mapq"):
+    for option in ("--min-depth", "--minimap2-bin", "--short-min-mapq"):
         assert (option in output) == ("--advanced" in flags)
 
 
 def test_hidden_options_still_parse():
-    args = build_parser().parse_args(["call", "-i", "sample.fastq", "--min-posterior", "0.9"])
-    assert args.min_posterior == 0.9
+    args = build_parser().parse_args(["call", "-i", "sample.fastq", "--min-depth", "5"])
+    assert args.min_depth == 5
 
 
 def test_confirmed_missing_locus_default_is_strongly_penalized():

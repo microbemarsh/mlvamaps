@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections import Counter
 from threading import local
 from typing import Optional, Tuple
 
@@ -130,19 +129,6 @@ def phred_error_probability(qscore: float) -> float:
     if qscore <= 0:
         return 0.2
     return min(0.5, 10 ** (-qscore / 10))
-
-
-def majority_consensus(sequences: list[str]) -> str:
-    if not sequences:
-        return ""
-    max_len = max(len(seq) for seq in sequences)
-    consensus = []
-    for idx in range(max_len):
-        bases = [seq[idx] for seq in sequences if idx < len(seq)]
-        if not bases:
-            continue
-        consensus.append(Counter(bases).most_common(1)[0][0])
-    return "".join(consensus)
 
 
 def identity(a: str, b: str) -> float:

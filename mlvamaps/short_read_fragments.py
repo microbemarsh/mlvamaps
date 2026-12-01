@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import re
 
 import regex
 
 from .candidate_contexts import CandidateContext
-from .models import Locus, ReadPair
+from .models import ReadPair
 from .sequence import mean_qscore, revcomp
 
 
@@ -261,157 +261,3 @@ def assemble_fragments(
                 return sequence, support, "assembled"
             failure = "insufficient_coverage"
     return "", set(), failure
-
-
-def resolve_fragment_calls(calls, evidence, molecule_calls, alignments, contexts,
-                           loci, fragments, sample_id, thresholds, round_tolerance,
-                           *, require_measurement=False, sample_mode="metagenome", allow_assembly=True,
-                           max_primer_mismatches=2):
-    """Try the graph only without a well-supported direct sequence measurement."""
-    from .alignment_evidence import CandidateEvidence
-    from .allele_inference import infer_alleles
-    from .mapped_reconstruction import call_query_products
-
-    contexts_by_locus = defaultdict(list)
-    rows_by_locus = defaultdict(list)
-    alignments_by_locus = defaultdict(list)
-    for context in contexts:
-        contexts_by_locus[context.locus_id].append(context)
-    for row in evidence:
-        rows_by_locus[row.locus_id].append(row)
-    for alignment in alignments:
-        alignments_by_locus[alignment.locus_id].append(alignment)
-    calls_by_locus = {row["locus"]: row for row in calls}
-    diagnostics, products, pending = [], [], {}
-    changed = not require_measurement
-    for locus in loci:
-        locus_id = locus.locus_id
-        call = calls_by_locus[locus_id]
-        pool = fragments.get(locus_id, {})
-        rows = rows_by_locus[locus_id]
-        accepted = set(pool) | {row.molecule_id for row in rows}
-        mapped = [row for row in alignments_by_locus[locus_id] if row.molecule_id in accepted]
-        measured = {row.molecule_id: row.measured_repeat_count for row in rows
-                    if row.measured_repeat_count is not None and "conflicting_measurements" not in row.quality_flags}
-        complete = {row.molecule_id for row in rows
-                    if row.molecule_id in measured and row.direct_product_measurement and row.metadata.get("product_sequence")}
-        distribution = Counter(measured.values())
-        dominant = distribution.most_common(1)
-        strong = bool(dominant and len(complete) >= thresholds.minimum_molecules
-                      and dominant[0][1] / len(measured) >= thresholds.minimum_probability
-                      and len(distribution) == 1)
-        method = "direct_spanning" if measured else "candidate_likelihood" if call["repeat_count"] != "" else "existing_fallback"
-        fragment_methods = {row.evidence_tier for row in rows if row.candidate_id == "" and row.measured_repeat_count is not None}
-        if fragment_methods == {"merged_fragment"}:
-            method = "merged_fragment"
-        softclipped = {row.molecule_id for row in mapped if "S" in row.cigar}
-        mapped_mates = defaultdict(set)
-        for row in mapped:
-            mapped_mates[row.molecule_id].add(row.mate)
-        unmapped = {name for name, fragment in pool.items()
-                    if not mapped_mates[name] or (
-                        fragment.pair.read2 is not None and not {1, 2} <= mapped_mates[name])}
-        diagnostic = {
-            "sample_id": sample_id, "locus_id": locus_id,
-            "recruited_fragment_count": len(set(pool) | {row.molecule_id for row in mapped}),
-            "flank_recruited_fragment_count": sum(item.source == "flank_seed" for item in pool.values()),
-            "mapping_recruited_fragment_count": sum(item.source == "mapping" for item in pool.values()),
-            "mate_rescued_fragment_count": sum(item.rescued for item in pool.values()),
-            "existing_mapper_only_count": len({row.molecule_id for row in mapped} - set(pool)),
-            "spanning_fragment_count": len(measured),
-            "left_anchor_count": sum(item.left for item in pool.values()),
-            "right_anchor_count": sum(item.right for item in pool.values()),
-            "softclipped_fragment_count": len(softclipped),
-            "unmapped_mate_count": len(unmapped),
-            "dominant_product_fragment_count": dominant[0][1] if dominant else 0,
-            "direct_repeat_count": dominant[0][0] if dominant else "",
-            "candidate_repeat_count": call["repeat_count"],
-            "microassembly_attempted": "no", "microassembly_success": "no",
-            "microassembly_input_fragment_count": len(pool), "microassembly_selected_fragment_count": 0,
-            "microassembly_selection": "not_attempted",
-            "microassembly_sequence_length": "", "microassembly_reason": "strong_direct" if strong else
-            "disabled" if not allow_assembly else "no_flank_fragments",
-        }
-        # Once direct measurements agree, candidate-relative partial mappings
-        # cannot outvote them. Keep weaker fragments as presence evidence.
-        if strong:
-            rows = [row if row.molecule_id in measured else replace(
-                row, full_repeat_span=False, left_boundary_span=False,
-                right_boundary_span=False, repeat_indel_support=0, pair_geometry_support=0,
-            ) for row in rows]
-        elif allow_assembly and pool and not (require_measurement and call["status"] == "mixed"):
-            diagnostic["microassembly_attempted"] = "yes"
-            diagnostic["microassembly_selection"] = "insufficient_coverage"
-            sequence, support, reason = assemble_fragments(
-                pool, contexts_by_locus[locus_id], thresholds.minimum_molecules, mapped, diagnostic,
-            )
-            diagnostic["microassembly_reason"] = reason
-            if sequence:
-                pending[locus_id] = (locus, sequence, support)
-            # An inconclusive graph does not erase the existing candidate
-            # estimate. Retain its likelihoods and label the approximation below.
-        rows_by_locus[locus_id] = rows
-        diagnostic["call_method"] = method
-        diagnostics.append(diagnostic)
-    # One native PCR batch for all reconstructed loci, rather than a subprocess
-    # pair per locus. The same assembly rules select the measured product.
-    pcr_results = call_query_products([(locus, sequence) for locus, sequence, support in pending.values()],
-                                      sample_id, round_tolerance, max_primer_mismatches)
-    for diagnostic in diagnostics:
-        locus_id = diagnostic["locus_id"]
-        if locus_id not in pcr_results:
-            continue
-        assembly_call, product = pcr_results[locus_id]
-        if assembly_call["status"] != "PASS":
-            diagnostic["microassembly_reason"] = "product_not_measurable"
-            continue
-        changed = True
-        locus, sequence, support = pending[locus_id]
-        pool = fragments[locus_id]
-        allele = assembly_call["repeat_count"]
-        # Preserve original molecule IDs: assembled support is not a new set
-        # of independent complete spanning reads.
-        observed = {row.molecule_id for row in rows_by_locus[locus_id] if row.measured_repeat_count is not None}
-        derived_support = support - observed
-        rows = [row for row in rows_by_locus[locus_id] if row.molecule_id not in derived_support]
-        rows.extend(CandidateEvidence(
-            locus_id, allele, name, locus_confidence=1.0,
-            left_boundary_span=pool[name].left, right_boundary_span=pool[name].right,
-            technology="illumina", measured_repeat_count=allele,
-            evidence_tier="microassembly", raw_repeat_count=float(assembly_call["repeat_count_raw"]),
-            repeat_sigma=0.08,
-        ) for name in sorted(derived_support))
-        rows_by_locus[locus_id] = [row if row.measured_repeat_count is not None else replace(
-            row, full_repeat_span=False, left_boundary_span=False, right_boundary_span=False,
-            repeat_indel_support=0, pair_geometry_support=0,
-        ) for row in rows]
-        diagnostic.update(microassembly_success="yes", microassembly_sequence_length=len(sequence),
-                          call_method="microassembly")
-        products.append((locus_id, product))
-    evidence = [row for locus in loci for row in rows_by_locus[locus.locus_id]]
-    if changed:
-        calls, molecule_calls = infer_alleles(
-            evidence, loci, contexts, sample_id, "illumina", thresholds,
-            require_measurement=require_measurement,
-            sample_mode=sample_mode, round_tolerance=round_tolerance,
-        )
-    for diagnostic, call in zip(diagnostics, calls):
-        if not require_measurement and call["best_candidate_repeat"] != "" and (
-            call["status"] == "ambiguous"
-            or (not diagnostic["spanning_fragment_count"] and diagnostic["microassembly_success"] == "no")
-        ):
-            reason = (
-                "candidate likelihoods do not separate sufficiently"
-                if call["status"] == "ambiguous" else "no independently resolved product"
-            )
-            if diagnostic["microassembly_attempted"] == "yes":
-                reason += "; local assembly: " + str(diagnostic["microassembly_reason"]).replace("_", " ")
-            candidates = [context.repeat_count for context in contexts_by_locus[call["locus"]]
-                          if context.repeat_count is not None]
-            if candidates and call["best_candidate_repeat"] in {min(candidates), max(candidates)}:
-                reason += "; estimate is at the tested candidate range boundary"
-            call.update(repeat_count=call["best_candidate_repeat"], status="estimated",
-                        confidence="low", estimation_reason=reason)
-            diagnostic["call_method"] = "candidate_likelihood"
-        diagnostic["final_repeat_count"] = call["repeat_count"]
-    return calls, evidence, molecule_calls, diagnostics, products

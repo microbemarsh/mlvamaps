@@ -37,9 +37,9 @@ Recommended fields:
 - `expected_amplicon_min_bp`
 - `expected_amplicon_max_bp`
 
-Optional left/right repeat flanks improve repeat-boundary localization in
-FASTQ reads. Optional reference coordinates document the scheme but do not
-convert representative-mapping positions into genomic coordinates.
+Optional left/right repeat flanks improve read recruitment and locus-window
+measurement in FASTQ reads. Optional reference coordinates document the scheme
+only.
 
 ## 4. Validate with assemblies
 
@@ -66,8 +66,9 @@ First prepare a reference build for the panel using the
 mlvamaps call --database reference_build -i known_amplicons.fastq.gz -o validation/reads
 ```
 
-Inspect assignment, repeat features, mapped product groups, SPOARS assemblies,
-mapping coverage, and SNP evidence. Include negative controls,
+Inspect `common_locus_calls.tsv` (product source and support),
+`molecule_candidate_evidence.tsv` and `genotype_evidence.tsv`, and compare the
+FASTQ fingerprint with an assembly of the same sample. Include negative controls,
 mixed alleles when relevant, low-depth samples, and reads with realistic
 sequencing errors.
 
@@ -86,12 +87,11 @@ conversions and keep original source identifiers.
 Before operational use, define:
 
 - Required loci and allowed dropout.
-- Minimum read depth.
-- Posterior and multi-variant handling.
+- Minimum supporting molecules (`--min-depth`).
+- Handling of loci with a secondary allele.
 - Accepted primer mismatches.
 - Competitive mapping specificity and locus-score separation.
-- Representative-mapping and SNP evidence thresholds.
-- How ambiguous, out-of-range, mixed, and novel-looking results are reviewed.
+- How unresolved, low-depth, mixed, and novel-looking results are reviewed.
 
 ## 8. Preserve validation evidence
 

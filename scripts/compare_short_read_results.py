@@ -278,7 +278,6 @@ def worker(args):
         args.reads1, args.reads2, args.panel, args.outdir, args.sample_id,
         database_path=args.database, threads=args.threads, show_progress=False,
         sample_mode=args.sample_mode, assembly_round_tolerance=args.assembly_round_tolerance,
-        short_insert_mean=args.short_insert_mean, short_insert_sd=args.short_insert_sd,
     )
     elapsed = time.perf_counter() - start
     rss = max(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
@@ -311,7 +310,7 @@ def benchmark(args):
             command = [sys.executable, str(Path(__file__).resolve()), "worker",
                        "--source", source, "--reads1", args.reads1, "--reads2", args.reads2,
                        "--outdir", str(directory), "--threads", str(args.threads), "--sample-id", args.sample_id]
-            for name in ("panel", "database", "sample_mode", "assembly_round_tolerance", "short_insert_mean", "short_insert_sd"):
+            for name in ("panel", "database", "sample_mode", "assembly_round_tolerance"):
                 if getattr(args, name) is not None:
                     command.extend(["--" + name.replace("_", "-"), str(getattr(args, name))])
             result = subprocess.run(command, check=True, capture_output=True, text=True)
@@ -323,7 +322,7 @@ def benchmark(args):
     medians = {version: statistics.median(trial["seconds"] for trial in trials) for version, trials in results.items()}
     return {"trials": results, "median_seconds": medians,
             "parameters": {name: getattr(args, name) for name in (
-                "sample_mode", "assembly_round_tolerance", "short_insert_mean", "short_insert_sd", "threads")},
+                "sample_mode", "assembly_round_tolerance", "threads")},
             "runtime_percent_difference": (medians["updated"] / medians["baseline"] - 1) * 100,
             "method": "Alternating serial fresh processes; wall time excludes imports. RSS is max(parent, largest child), not concurrent total. OS caches are not cleared."}
 
@@ -348,8 +347,6 @@ def main():
         command.add_argument("--threads", type=int, default=2)
         command.add_argument("--sample-mode", choices=("isolate", "metagenome"), default="isolate")
         command.add_argument("--assembly-round-tolerance", type=float, default=.25)
-        command.add_argument("--short-insert-mean", type=float)
-        command.add_argument("--short-insert-sd", type=float)
         if name == "benchmark":
             command.add_argument("--baseline-source", required=True)
             command.add_argument("--assembly")
@@ -358,11 +355,6 @@ def main():
     if args.command in {"worker", "benchmark"}:
         if not 0 <= args.assembly_round_tolerance <= .5:
             parser.error("--assembly-round-tolerance must be between 0 and 0.5")
-        inserts = (args.short_insert_mean, args.short_insert_sd)
-        if (inserts[0] is None) != (inserts[1] is None):
-            parser.error("--short-insert-mean and --short-insert-sd must be supplied together")
-        if any(value is not None and (not math.isfinite(value) or value <= 0) for value in inserts):
-            parser.error("Insert mean and standard deviation must be finite and positive")
     if args.command == "worker":
         worker(args)
         return

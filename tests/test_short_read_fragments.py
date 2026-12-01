@@ -5,7 +5,6 @@ import shutil
 
 import pytest
 
-from mlvamaps.allele_inference import infer_alleles
 from mlvamaps.candidate_contexts import generate_candidate_contexts
 from mlvamaps.models import Locus, ReadPair, ReadRecord
 from mlvamaps.io import write_fastq, write_tsv
@@ -145,25 +144,13 @@ def test_panel_locus_without_reference_is_measured_and_empty_locus_retained(tmp_
         assert len(rows) == len(loci) and set(calls) == {locus.locus_id for locus in loci}
         for locus in loci[:2]:
             assert calls[locus.locus_id]["repeat_count"] == expected[locus.locus_id]
-            assert calls[locus.locus_id]["call_accepted"] == "True"
         assert calls[loci[2].locus_id]["repeat_count"] == ""
-        assert calls[loci[2].locus_id]["call_accepted"] == "False"
     with (output / "common_locus_calls.tsv").open() as handle:
         calls = {row["locus"]: row for row in csv.DictReader(handle, delimiter="\t")}
     assert calls[loci[1].locus_id]["molecule_support"] == calls[loci[1].locus_id]["presence_support"] == "4"
     assert calls[loci[2].locus_id]["presence_support"] == "0"
 
 
-def test_unmapped_fragments_measure_beyond_candidate_range_without_double_counting():
-    locus, product = locus_and_product(12)
-    contexts = generate_candidate_contexts([locus], maximum=6)
-    recruiter = FlankRecruiter(contexts)
-    for i in range(3):
-        recruiter.add(pair(str(i), product, revcomp(product)))
-    evidence = extract_short_read_evidence([], contexts, [locus], recruited_fragments=recruiter.fragments)
-    calls, _ = infer_alleles(evidence + evidence, [locus], contexts, "s", "illumina")
-    assert calls[0]["repeat_count"] == 12
-    assert calls[0]["molecule_support"] == 3
 
 
 @pytest.mark.parametrize("count", [5, 8, 12, 16, 20, 24])
@@ -279,31 +266,10 @@ def test_reconstruction_preserves_sample_flank_variants():
     assert len(support) >= 3
 
 
-def test_microassembly_preserves_existing_molecule_measurements(monkeypatch):
-    from mlvamaps.alignment_evidence import CandidateEvidence
-    from mlvamaps.allele_inference import InferenceThresholds
-    from mlvamaps.short_read_fragments import resolve_fragment_calls
-    locus, product = locus_and_product(5)
-    direct = CandidateEvidence("L", 5, "direct", measured_repeat_count=5, raw_repeat_count=5,
-                               repeat_sigma=.08, direct_product_measurement=True, full_repeat_span=True,
-                               metadata={"product_sequence": product})
-    pool = {name: RecruitedFragment(pair(name, product, revcomp(product)), True, True, False)
-            for name in ("direct", "partial_a", "partial_b")}
-    calls, molecule_calls = infer_alleles([direct], [locus], [], "s", "illumina", require_measurement=True)
-    monkeypatch.setattr("mlvamaps.short_read_fragments.assemble_fragments",
-                        lambda *args: (product, set(pool), "assembled"))
-    monkeypatch.setattr("mlvamaps.mapped_reconstruction.call_query_products", lambda *args:
-                        {"L": ({"status": "PASS", "repeat_count": 8, "repeat_count_raw": 8}, product)})
-    _calls, evidence, molecule_calls, _diagnostics, _products = resolve_fragment_calls(
-        calls, [direct], molecule_calls, [], [], [locus], {"L": pool}, "s", InferenceThresholds(), .25,
-        require_measurement=True, sample_mode="isolate")
-    assert next(row for row in evidence if row.molecule_id == "direct") is direct
-    assert molecule_calls == {("L", "direct"): 5}
-    assert {row.molecule_id for row in evidence if row.evidence_tier == "microassembly"} == {"partial_a", "partial_b"}
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native tools unavailable")
-def test_short_read_outputs_retain_uninformative_depth_and_report_mixed_loci(tmp_path):
+def test_short_read_outputs_call_the_dominant_allele_like_an_assembly(tmp_path):
     from mlvamaps.short_reads import run_short_read_call
     locus, product = locus_and_product(5)
     _locus, alternate = locus_and_product(8)
@@ -319,12 +285,12 @@ def test_short_read_outputs_retain_uninformative_depth_and_report_mixed_loci(tmp
         database_path=str(database), threads=2, show_progress=False, sample_mode="metagenome")
     with paths["calls"].open() as handle:
         call = next(csv.DictReader(handle, delimiter="\t"))
-    assert call["status"] == "MULTIPLE_VARIANTS"
+    # An assembler keeps the majority haplotype; the minority stays visible as a secondary allele.
+    assert call["status"] == "PASS" and call["repeat_count"] == "5"
+    assert call["secondary_alleles"] == "8"
     assert int(call["read_depth"]) == 15
-    assert int(call["informative_molecule_count"]) == 10
-    assert int(call["uninformative_locus_reads"]) == 5
-    with paths["sample_summary"].open() as handle:
-        assert next(csv.DictReader(handle, delimiter="\t"))["mixed_loci"] == "1"
+    assert int(call["informative_molecule_count"]) == 6
+    assert int(call["uninformative_locus_reads"]) == 9
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native tools unavailable")
@@ -383,17 +349,9 @@ def test_reconstructed_short_read_fingerprint_matches_assembly(tmp_path, layout,
         call = next(csv.DictReader(handle, delimiter="\t"))
     assert float(call["repeat_count"]) == count
     assert call["status"] == "PASS"
-    with paths["short_read_diagnostics"].open() as handle:
-        diagnostic = next(csv.DictReader(handle, delimiter="\t"))
-    assert diagnostic["microassembly_success"] == "yes"
-    # Two tiled endpoints (three molecules each) now resolve the repeat from
-    # calibrated partial flanks; none individually spans the primer product.
-    assert diagnostic["spanning_fragment_count"] == ("0" if layout == "paired_flank_snp" else "6")
+    assert call["inference_method"] == "local_assembly"
     assert product == "".join(paths["short_read_microassembly"].read_text().splitlines()[1:])
     assert product == "".join(paths["query_loci"].read_text().splitlines()[1:])
-    if "mapping_only" in layout:
-        assert int(diagnostic["mapping_recruited_fragment_count"]) > 0
-        assert diagnostic["flank_recruited_fragment_count"] == "0"
     if layout.startswith("orphan"):
         with paths["short_read_qc"].open() as handle:
             qc = {row["metric"]: row["value"] for row in csv.DictReader(handle, delimiter="\t")}
@@ -416,10 +374,7 @@ def test_paired_pipeline_recovers_monotonic_counts_through_shared_parser(tmp_pat
     with paths["calls"].open() as handle:
         call = next(csv.DictReader(handle, delimiter="\t"))
     assert float(call["repeat_count"]) == assembly_equivalent_product_allele(locus, len(product))[1] == count
-    with paths["short_read_diagnostics"].open() as handle:
-        diagnostic = next(csv.DictReader(handle, delimiter="\t"))
-    # Flank-only measurements no longer bypass full-product reconstruction.
-    assert diagnostic["microassembly_attempted"] == "yes"
+    assert call["inference_method"] == "local_assembly"
 
 
 def test_repeat_only_competitors_cannot_override_an_anchored_fragment():
@@ -466,55 +421,12 @@ def test_graph_coverage_counts_fragments_not_repeated_mates():
     assert not assemble_fragments(isolated, generate_candidate_contexts([locus]))[0]
 
 
-def test_inconclusive_graph_retains_candidate_estimate_with_low_confidence():
-    from mlvamaps.alignment_evidence import CandidateEvidence
-    from mlvamaps.allele_inference import InferenceThresholds
-    from mlvamaps.short_read_fragments import resolve_fragment_calls
-    locus, product = locus_and_product(24)
-    contexts = generate_candidate_contexts([locus])
-    pool = recruited_tiling(locus, product)
-    evidence = [CandidateEvidence("L", 6, name, full_repeat_span=True, technology="illumina") for name in pool]
-    calls, molecules = infer_alleles(evidence, [locus], contexts, "s", "illumina")
-    resolved, _, _, diagnostics, _ = resolve_fragment_calls(
-        calls, evidence, molecules, [], contexts, [locus], {"L": pool}, "s", InferenceThresholds(), .25)
-    assert resolved[0]["repeat_count"] == 6
-    assert resolved[0]["status"] == "estimated"
-    assert resolved[0]["confidence"] == "low"
-    assert resolved[0]["best_probability"] == calls[0]["best_probability"]
-    assert resolved[0]["candidate_distribution"] == calls[0]["candidate_distribution"]
-    assert "candidate range boundary" in resolved[0]["estimation_reason"]
-    assert diagnostics[0]["microassembly_success"] == "no"
-    assert diagnostics[0]["final_repeat_count"] == 6
-    assert diagnostics[0]["call_method"] == "candidate_likelihood"
 
 
-def test_ambiguous_candidate_estimate_is_retained_without_inventing_missing_calls():
-    from mlvamaps.alignment_evidence import CandidateEvidence
-    from mlvamaps.allele_inference import InferenceThresholds
-    from mlvamaps.short_read_fragments import resolve_fragment_calls
-    from mlvamaps.unified_fastq import common_calls_to_compatibility
-    locus, _ = locus_and_product()
-    missing = replace(locus, locus_id="missing")
-    contexts = generate_candidate_contexts([locus, missing])
-    evidence = [CandidateEvidence("L", count, "m", left_boundary_span=True, technology="illumina")
-                for count in (5, 6)]
-    calls, molecules = infer_alleles(evidence, [locus, missing], contexts, "s", "illumina")
-    assert calls[0]["status"] == "ambiguous"
-    resolved, _, _, _, _ = resolve_fragment_calls(
-        calls, evidence, molecules, [], contexts, [locus, missing], {}, "s", InferenceThresholds(), .25)
-    estimate, absent = resolved
-    assert estimate["repeat_count"] == 5
-    assert estimate["status"] == "estimated"
-    assert estimate["best_probability"] == .5
-    assert absent["repeat_count"] == "" and absent["status"] == "not_found"
-    row = common_calls_to_compatibility(resolved)[0]
-    assert row["repeat_count"] == 5 and row["status"] == "ESTIMATED"
-    assert row["allele_confidence"] == .5
-    assert "not a calibrated probability" in row["evidence"]
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native tools unavailable")
-def test_failed_assembly_estimate_remains_diagnostic_in_report_and_summary(tmp_path):
+def test_failed_assembly_leaves_an_explained_blank(tmp_path):
     from mlvamaps.short_reads import run_short_read_call
     locus, product = locus_and_product(24)
     fragments = recruited_tiling(locus, product)
@@ -526,14 +438,11 @@ def test_failed_assembly_estimate_remains_diagnostic_in_report_and_summary(tmp_p
                                 threads=2, show_progress=False)
     with paths["calls"].open() as handle:
         call = next(csv.DictReader(handle, delimiter="\t"))
-    assert call["repeat_count"] == "" and call["status"] == "ESTIMATED"
-    assert call["predicted_repeat_count"] != "" and call["call_accepted"] == "False"
-    assert call["allele_confidence"] != "" and call["allele_distribution"] != ""
+    # No product: no count and no likelihood guess; the assembly failure is explained.
+    assert call["repeat_count"] == "" and call["status"] == "PRESENT_COUNT_UNKNOWN"
+    assert call["predicted_repeat_count"] == "" and "local assembly" in call["evidence"]
     with paths["fingerprint"].open() as handle:
-        assert next(csv.DictReader(handle, delimiter="\t"))["L"] == call["repeat_count"]
+        assert next(csv.DictReader(handle, delimiter="\t"))["L"] == ""
     with paths["sample_summary"].open() as handle:
         summary = next(csv.DictReader(handle, delimiter="\t"))
     assert summary["partial_loci"] == "1" and summary["complete_loci"] == "0"
-    report = paths["report"].read_text()
-    assert "Withheld" in report and "Diagnostic prediction (not called)" in report
-    assert call["call_rejection_reason"] in report

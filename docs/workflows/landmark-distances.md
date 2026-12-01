@@ -1,10 +1,11 @@
 # Measuring repeat tracts with FASTQ landmark distances
 
-`mlvamaps call` uses landmark distances by default on short and long FASTQs.
-The existing single-sample, directory and manifest commands select this path
-automatically. See `landmark_distances.tsv` in each FASTQ sample directory.
-The standalone command below inspects physical tract lengths and supports
-exact-boundary comparisons on the raw input.
+`mlvamaps call` writes `landmark_distances.tsv` for every short- and long-read
+FASTQ sample. It is a **diagnostic table**: it never sets or withholds a repeat
+count. Counts come only from a rebuilt product sized by the assembly caller
+([FASTQ workflow](fastq.md)), so they stay on the assembly's scale. Use the
+landmark table to see physical tract lengths where no product could be rebuilt.
+The standalone command below measures the same distances on raw input.
 
 ```bash
 mlvamaps landmark-distances -p reference_build/reference_panel.tsv --database reference_build \
@@ -22,14 +23,12 @@ A concrete motif plus observed reference products enables discovery of internal
 landmarks. Omitting the database runs the boundary-only comparison. The output
 measures physical length between the two configured boundaries. A historical
 MLVA allele based on primer-to-primer product calibration can use a different
-zero point. The default caller uses observed primer products to calibrate
-physical spans to the historical allele scale, requiring one consistent
-nonrepeat length across those products. It applies the configured rounding
-tolerance after calibration. Missing or inconsistent calibration leaves the
-physical measurement in the audit and permits an independently supported
-molecule or reconstruction call. The calibrated default call also checks
-for competing alleles and conflicting evidence. A chain alone supplies a
-diagnostic prediction. A replicated bound can veto a shorter primary count.
+zero point. In `call`, the `calibrated_*` columns convert physical spans to the
+historical allele scale using observed primer products, requiring one
+consistent nonrepeat length across them, then apply the configured rounding.
+Missing or inconsistent calibration leaves those columns blank. A sample indel
+between a primer and a flank shifts the product size but not the flank-to-flank
+span, which is one reason these values are not used as calls.
 
 During filtering, each accepted short-read fragment or long read contributes
 once. An indexed block search verifies candidate words against the full
@@ -72,11 +71,15 @@ one-variable application of difference constraints. [Dechter, Meiri and Pearl](h
 `fragment_range_status` distinguishes a finite interval, an empty intersection,
 insufficient pairs, and an interval with one possible length. Each determining
 endpoint needs the configured minimum fragment support before a singleton can
-supply a calibrated prediction. The point remains conditional on the supplied
-limits. An ordinary range has two endpoints in `landmark_distances.tsv`.
-The fingerprint uses independently supported, accepted counts.
+supply `calibrated_fragment_range_count`. The point remains conditional on the
+supplied limits. An ordinary range has two endpoints in `landmark_distances.tsv`.
 
-### Matched synthetic isolate results
+### Matched synthetic isolate results (landmarks as calls, historical)
+
+These results were measured when landmark spans could set the count. In the
+current caller the same reads give blank counts for all 12 loci, because no
+read contains a forward primer and no product can be rebuilt; the landmark
+table still reports 21 and 21.5 for the spanned loci.
 
 Three random panels used seeds 813, 1913 and 3019. Each run compared the
 same synthetic isolate's assembly and paired gzip FASTQs, using the same
@@ -273,7 +276,7 @@ python scripts/benchmark_landmark_distances.py /tmp/mlvamaps-refinement \
 The command writes `comparison.tsv` for sample/locus results and
 `boundary-edit-sweep.tsv` for per-edit outcomes.
 
-### Default caller accuracy and runtime
+### Accuracy and runtime when landmarks set the count (historical)
 
 On the existing 14-locus challenge, the default recovered the correct
 400-repeat long-read allele and withheld a previously correct eight-repeat

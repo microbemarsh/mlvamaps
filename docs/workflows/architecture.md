@@ -1,10 +1,14 @@
 # Workflow architecture
 
-`mlvamaps call` sizes FASTQ loci from supported landmark spans and other
-molecule evidence. Assembly FASTA inputs use primer-bounded product sizing.
+`mlvamaps call` sizes every locus the same way for assemblies and FASTQs: a
+primer-to-primer product goes through Sassy PCR and the MLVA_finder product-size
+rule. Assemblies supply the product from contigs; FASTQs rebuild it from reads.
 Both paths produce per-locus calls, fingerprints, profile matches and reports.
 
-![Reference database construction, landmark-based FASTQ calling, assembly product sizing and reference classification](../../figures/software_workflow/mlvamaps_workflow.png)
+![Reference database construction, FASTQ calling, assembly product sizing and reference classification](../../figures/software_workflow/mlvamaps_workflow.png)
+
+The figure predates the product-first FASTQ caller; its FASTQ branch still shows
+landmark-first sizing.
 
 [SVG](../../figures/software_workflow/mlvamaps_workflow.svg) · [PDF](../../figures/software_workflow/mlvamaps_workflow.pdf)
 
@@ -30,72 +34,31 @@ finalization.
 Local-assembly `build-reference` input already represents one complete cohort,
 so it proceeds directly from extraction to one finalization.
 
-## Landmark sizing in the FASTQ path
+## FASTQ calling
 
-The caller builds a sample-wide index of boundary and interruption landmarks
-using the panel and observed reference products. The accumulator consumes
-quality-passing fragments during filtered FASTQ preparation. A block lookup
-identifies candidate words for full verification, and a bounded cache groups
-identical sequences while preserving the number of contributing fragments.
-`fastq_performance.tsv` records scans and reuse. Mapping and reconstruction
-have their own runtime and memory costs.
+FASTQ commands require `--database`. Illumina, ONT, ONT-HQ and HiFi reads map
+directly to the observed amplicons in the per-locus FASTAs. Identical sequences
+within a locus share one target and keep every source reference ID. The target
+FASTA, metadata and provenance go to the sample's `candidate_mapping/`;
+minimap2 builds the index in memory. minimap2 SAM is decoded by htslib into a
+temporary BAM, kept as `candidate_mapping/candidate_alignments.bam` only with
+`--keep-intermediates` (short reads) or for long reads.
 
-An accepted direct span requires replicated within-read measurements and a
-consistent reference nonrepeat length for panel calibration. A graph conflict
-or a replicated lower bound above a proposed count can veto that count.
-The short-read index also includes unique words spanning a flank–repeat
-junction. A count that depends on these read-end matches requires agreement
-across the observed spanning sequences. In paired isolate mode, optional
-physical fragment limits give a separate interval for unspanned tracts.
-Supported molecule or reconstructed-product calls provide a fallback where
-landmark sizing is unresolved. A chain alone supplies a conditional estimate
-and a partial read can support a lower bound. The graph, physical lengths and
-calibrated values appear together in `landmark_distances.tsv`.
-[Landmark method and validation](landmark-distances.md)
+Each molecule is measured with the shared product parser. Per locus, the caller
+then rebuilds one product: a POA consensus of complete products, otherwise a
+short-read local assembly, otherwise a POA consensus of mapped locus windows.
+`call_query_products` sizes it with the assembly caller's code. The count is
+accepted when at least `--min-depth` molecules support the product.
+[FASTQ workflow](fastq.md) · [Illumina workflow](illumina.md)
 
-## Shared observed-reference mapping
+Long-read QC uses an indexed temporary disk spool rather than holding the FASTQ
+in memory. The decoded alignments are reused for reference classification, so
+the FASTQ is mapped once. Each molecule's measured repeat count contributes to
+reference likelihoods once, even when both mates align.
 
-FASTQ commands require `--database`. Illumina, ONT, ONT-HQ, and HiFi map directly
-to observed amplicons from its per-locus FASTAs. Identical sequences are collapsed
-within a locus while retaining every source reference ID. Synthetic repeat
-expansions are not used as the sample's allele hypotheses in this path.
-
-The observed target FASTA, metadata, and provenance are written under the
-sample's `candidate_mapping/` directory. The existing database candidate assets
-remain part of the database format and its compatibility checks; their indexes
-are not used for the observed mapping. Minimap2 builds its observed target index
-in memory. No reference build migration is required for current-schema databases.
-
-Long reads undergo observed mapping before Sassy primer rescue. Paired short
-reads undergo flank recruitment and mate rescue during QC. Both paths measure
-molecules with the shared product parser. A reference alignment without a
-measurement establishes presence. A separate fallback can retain diagnostic
-predictions from adequately flank-supported spanning CIGAR evidence or calibrated
-paired lengths. Conflicting measurements and reference-conditioned partial
-mappings also retain predictions and uncertainty, with accepted counts left blank.
-Only resolved direct measurements or supported reconstructions meeting the call
-criteria enter fingerprints and repeat distances. Loci without sample sizing
-evidence can retain a prior-only diagnostic prediction when an eligible prior exists.
-Primer-recovered long-read products can contribute even when mapping misses them.
-
-Long-read QC uses an indexed temporary disk spool; original FASTQ sequence is
-not held as one input list. The observed alignments, with local locus sequences,
-are retained in memory for reference classification,
-avoiding a second FASTQ mapping. Measured molecule repeat counts also contribute
-to reference likelihoods, once per molecule even when both mates align. Sequence
-mismatches and ambiguous reference memberships remain available to classification.
-
-minimap2 emits SAM on a pipe. htslib decodes it and writes temporary compressed
-BAM. Normal operation removes it; the applicable intermediate/debug flag retains
-`candidate_mapping/candidate_alignments.bam`.
-
-The long-read representative-consensus and SNP workflow still runs as a separate
-confirmation stage. Its recruitment and representative mappings remain; this
-change removes the repeated mapping for reference classification, not every
-alignment operation in the long-read pipeline.
-
-See [evidence validation](fastq-evidence-validation.md) for the new status and
-sequence tables, bounded refinement, memory limits, and measured tradeoffs.
+During QC every read also feeds a landmark index. `landmark_distances.tsv` and
+`fastq_performance.tsv` record its physical tract measurements and scan counts;
+they never change a call. [Landmark method](landmark-distances.md)
 
 ## Global thread budget
 
@@ -143,5 +106,5 @@ outputs remain available:
 - `report.html`
 
 Do not infer biological absence from a blank repeat count. Consult the locus
-status and evidence columns to distinguish not found, insufficient depth,
-presence without sizing, ambiguity, filtering, and mixture evidence.
+status and evidence columns to distinguish not found, low depth, presence
+without a rebuilt product and filtering.

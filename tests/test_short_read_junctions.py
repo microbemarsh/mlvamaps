@@ -74,26 +74,21 @@ def test_paired_gzip_counts_and_intervals_against_assembly(tmp_path, seed):
     bounded = run("bounded", [*fq, "--short-fragment-bounds", "300", "328"])
     with (tmp_path / "bounded" / "landmark_distances.tsv").open() as handle:
         audit = {r["locus_id"]: r for r in csv.DictReader(handle, delimiter="\t")}
+    # No read contains a forward primer, so no product (and no count) can be
+    # rebuilt, as for an assembler. The landmark table still measures the tracts.
     for name, count in (("integer", "21"), ("fractional", "21.5")):
-        assert assembly[name]["repeat_count"] == default[name]["repeat_count"] == bounded[name]["repeat_count"] == count
-        assert default[name]["genotype_status"] == "DIRECT_SPAN"
+        assert assembly[name]["repeat_count"] == count
+        assert default[name]["repeat_count"] == bounded[name]["repeat_count"] == ""
+        assert audit[name]["calibrated_direct_repeat_count"] == count
         assert int(audit[name]["read_end_span_molecules"]) == 8
     for name in ("gap", "broad"):
         assert assembly[name]["repeat_count"] == "60"
         assert default[name]["repeat_count"] == bounded[name]["repeat_count"] == ""
         assert audit[name]["opposite_flank_pairs"] == "8"
-    assert bounded["gap"]["genotype_status"] == "CONDITIONAL_FRAGMENT_RANGE"
-    assert bounded["gap"]["predicted_repeat_count"] == audit["gap"]["calibrated_fragment_range_count"] == "60"
+    assert audit["gap"]["calibrated_fragment_range_count"] == "60"
     assert audit["gap"]["fragment_tract_low_bp"] == audit["gap"]["fragment_tract_high_bp"] == "240"
     assert (audit["broad"]["fragment_tract_low_bp"], audit["broad"]["fragment_tract_high_bp"]) == ("228", "256")
     assert not audit["broad"]["calibrated_fragment_range_count"]
-    with (tmp_path / "bounded" / "mlva_fingerprint.tsv").open() as handle:
-        fp = next(csv.DictReader(handle, delimiter="\t"))
-    assert [fp[n] for n in ("integer", "fractional", "gap", "broad")] == ["21", "21.5", "", ""]
-    if seed == 813:
-        shifted = run("shifted", [*fq, "--short-fragment-bounds", "304", "332"])
-        assert shifted["gap"]["predicted_repeat_count"] == "61"
-        assert shifted["gap"]["repeat_count"] == ""
 
 
 def test_clipped_ends_reject_competitor_single_substitution_and_internal_mismatch():

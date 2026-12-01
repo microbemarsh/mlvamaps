@@ -18,15 +18,12 @@ Current backend policy:
   size, and nominal units but no concrete motif use the calibrated repeat
   interval from each extracted real amplicon as their candidate sequence
   template. No nucleotide motif is invented from the placeholder sequence.
-- `parasail` computes exact Needleman-Wunsch global tracebacks between each
-  mapped read repeat and its diagnostic product-group representative.
-- `spoars` performs SIMD-accelerated partial-order assembly of complete reads
-  in the dominant mapping-derived product group.
-- NumPy performs quality-score reductions, batched repeat-motif comparisons,
-  and per-read repeat-count likelihood vectors in compiled loops.
-  `pysam.FastxFile` delegates FASTA/FASTQ parsing to htslib.
-- SPOARS corrects and represents sequence variants after direct molecule
-  evidence has already entered shared allele inference.
+- `parasail` scores banded motif alignments when refining noisy long-read
+  repeat measurements.
+- `spoars` performs SIMD-accelerated partial-order assembly to build each
+  FASTQ locus's product consensus from complete products or mapped windows.
+- NumPy performs quality-score reductions and batched repeat-motif comparisons
+  in compiled loops. `pysam.FastxFile` delegates FASTA/FASTQ parsing to htslib.
 - `minimap2` also maps accurate reads to extracted assembly products for depth
   support. `pysam` handles existing SAM/BAM support supplied by the user.
 - `parasail` also aligns Sassy-derived assembly products to observed reference

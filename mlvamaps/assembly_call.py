@@ -11,6 +11,7 @@ from .calling import (
     legacy_round_repeat_count,
     repeat_unit_length,
 )
+from .allele_inference import CONFIDENCE_FIELDS
 from .concurrency import DEFAULT_THREADS, resolve_threads
 from .in_silico_pcr import read_pcr_results, run_in_silico_pcr_loci
 from .io import read_fasta, read_profiles, write_fasta, write_tsv
@@ -807,6 +808,8 @@ def allele_rows_from_assembly_calls(call_rows: list[dict]) -> list[dict]:
                 "dominant_vntr_asv": row.get("evidence", "") if present else "",
                 "allele_distribution": row.get("allele_distribution", ""),
                 "call_status": status,
+                # FASTQ rows also carry why a count was withheld.
+                **{field: row[field] for field in CONFIDENCE_FIELDS if field in row},
             }
         )
     return rows

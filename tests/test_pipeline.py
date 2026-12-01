@@ -1,11 +1,9 @@
-from __future__ import annotations
 
 import csv
 
 import pytest
 
 from mlvamaps import sequence
-from mlvamaps.bayesian_caller import call_loci
 from mlvamaps.assembly_call import (
     _primer_match_display,
     pcr_rows_to_products,
@@ -19,16 +17,9 @@ from mlvamaps.assembly_call import (
 )
 from mlvamaps.calling import legacy_round_repeat_count
 from mlvamaps.cli import build_parser
-from mlvamaps.alignment import alignment_metrics
 from mlvamaps.in_silico_pcr import expected_amplicon_bounds, write_primer_pairs
 from mlvamaps.io import read_loci
-from mlvamaps.mapping import (
-    build_minimap2_map_command,
-    parse_minimap2_sam,
-)
-from mlvamaps.mixture import estimate_variant_mixtures
-from mlvamaps.models import Locus, ReadPrediction, RepeatFeature
-from mlvamaps.ml_classifier import predict_read_alleles
+from mlvamaps.models import Locus
 from mlvamaps.pipeline import run_call
 from mlvamaps.profile_matching import (
     match_profiles,
@@ -122,125 +113,13 @@ def test_sequence_reference_matches_are_available_in_profile_match_schema():
     assert rows[0]["metadata"] == "location=Houston;source=clinical"
 
 
-def make_repeat_feature(read_id, sequence, repeat_count=4):
-    return RepeatFeature(
-        read_id=read_id,
-        locus_id="VNTR",
-        repeat_region_start=0,
-        repeat_region_end=len(sequence),
-        repeat_region_length_bp=len(sequence),
-        repeat_motif="ATG",
-        raw_repeat_count_estimate=float(repeat_count),
-        nearest_integer_repeat_count=repeat_count,
-        flank_quality_score=1.0,
-        repeat_pattern="ATG-ATG-ATG-ATG",
-        repeat_sequence=sequence,
-        mean_qscore=30.0,
-        mismatch_count_in_repeat_region=0,
-        motif_kmer_count=repeat_count,
-        left_primer_score=1.0,
-        right_primer_score=1.0,
-        left_flank_score=0.0,
-        right_flank_score=0.0,
-        amplicon_sequence=sequence,
-        amplicon_quality="I" * len(sequence),
-    )
 
 
 
 
-def test_parasail_global_alignment_retains_indels_and_substitutions():
-    insertion = alignment_metrics("AACGT", "ACGT")
-    deletion = alignment_metrics("ACGT", "AACGT")
-    substitution = alignment_metrics("ACAT", "ACGT")
-    empty = alignment_metrics("", "ACGT")
-
-    assert insertion["insertions_vs_representative"] == 1
-    assert "-" in insertion["aligned_representative_sequence"]
-    assert deletion["deletions_vs_representative"] == 1
-    assert "-" in deletion["aligned_repeat_sequence"]
-    assert substitution["substitutions_vs_representative"] == 1
-    assert substitution["edit_distance_to_representative"] == 1
-    assert empty["aligned_repeat_sequence"] == "----"
-    assert empty["deletions_vs_representative"] == 4
 
 
-def test_emu_style_mixture_filters_trace_variants_and_refines_status():
-    asv_rows = [
-        {
-            "sample_id": "S1",
-            "locus_id": "VNTR",
-            "variant_id": "VNTR_ASV1",
-            "repeat_count": 5,
-            "support_reads": 1000,
-            "representative_sequence": "ACGTACGT",
-            "representative_length_bp": 8,
-            "total_insertions": 2,
-            "total_deletions": 2,
-            "total_substitutions": 4,
-        },
-        {
-            "sample_id": "S1",
-            "locus_id": "VNTR",
-            "variant_id": "VNTR_ASV2",
-            "repeat_count": 6,
-            "support_reads": 100,
-            "representative_sequence": "ACGTACGTTTTT",
-            "representative_length_bp": 12,
-            "total_insertions": 1,
-            "total_deletions": 1,
-            "total_substitutions": 2,
-        },
-        {
-            "sample_id": "S1",
-            "locus_id": "VNTR",
-            "variant_id": "VNTR_ASV3",
-            "repeat_count": 5,
-            "support_reads": 2,
-            "representative_sequence": "ACGTACGA",
-            "representative_length_bp": 8,
-            "total_insertions": 0,
-            "total_deletions": 0,
-            "total_substitutions": 0,
-        },
-    ]
-    mixture = estimate_variant_mixtures(asv_rows, min_fraction=0.01)
-    by_variant = {row["variant_id"]: row for row in mixture}
-    assert sum(float(row["estimated_fraction"]) for row in mixture) == 1.0
-    assert by_variant["VNTR_ASV1"]["abundance_class"] == "DOMINANT"
-    assert by_variant["VNTR_ASV2"]["meaningful"] == "yes"
-    assert by_variant["VNTR_ASV3"]["meaningful"] == "no"
-    assert by_variant["VNTR_ASV3"]["estimated_fraction"] == 0.0
 
-    locus = Locus(locus_id="VNTR", expected_min_repeats=3, expected_max_repeats=7)
-    predictions = [
-        ReadPrediction(
-            f"read{index}", "VNTR", 5, 1.0, None, 0.0, "VNTR_ASV1", 0, 0, 0, 1.0
-        )
-        for index in range(20)
-    ]
-    call = call_loci(
-        predictions,
-        [locus],
-        asv_rows,
-        mixture_rows=mixture,
-        sample_mode="isolate",
-    )[0]
-    assert call["call_status"] == "PASS"
-    assert call["num_vntr_asvs"] == 3
-    assert call["num_meaningful_variants"] == 2
-
-    balanced = [dict(row) for row in mixture]
-    balanced[0]["estimated_fraction"] = 0.7
-    balanced[1]["estimated_fraction"] = 0.3
-    call = call_loci(predictions, [locus], asv_rows, mixture_rows=balanced)[0]
-    assert call["call_status"] == "MULTIPLE_VARIANTS"
-
-    dominant_only = [dict(row, meaningful="no") for row in mixture]
-    dominant_only[0]["meaningful"] = "yes"
-    call = call_loci(predictions, [locus], asv_rows, mixture_rows=dominant_only)[0]
-    assert call["call_status"] == "PASS"
-    assert call["num_meaningful_variants"] == 1
 
 
 def test_native_repeat_motif_statistics_preserve_patterns_and_partials():
@@ -269,7 +148,6 @@ def test_dropout_is_reported(tmp_path):
     output.mkdir()
     for name in ("query_loci.fasta", "taxonomic_query_sequences.fasta"):
         (output / name).write_text(">VNTR_01\nACGT\n")
-    (output / "query_locus_reconstruction.tsv").write_text("locus_id\texported\trepeat_count\nVNTR_01\tyes\t5\n")
     (output / "molecule_candidate_evidence.tsv").write_text("stale evidence\n")
     result = run_call(
         reads_path=str(reads),
@@ -278,18 +156,14 @@ def test_dropout_is_reported(tmp_path):
         sample_id="EMPTY",
         min_read_length=20,
     )
-    statuses = {row["locus_id"]: row["call_status"] for row in read_tsv(result["allele_calls"])}
-    assert statuses == {"VNTR_01": "LOCUS_DROPOUT", "VNTR_02": "LOCUS_DROPOUT"}
     easy_calls = {row["locus_id"]: row for row in read_tsv(result["calls"])}
+    assert {row["status"] for row in easy_calls.values()} == {"NOT_FOUND"}
     assert easy_calls["VNTR_01"]["present"] == "no"
     for row in easy_calls.values():
-        assert row["repeat_count"] == "" and row["prior_only"] == "True"
-        assert float(row["predicted_repeat_count"]) >= 0 and row["call_accepted"] == "False"
-        assert row["genotype_status"] == "PRIOR_ONLY" and float(row["data_evidence_confidence"]) == 0
+        assert row["repeat_count"] == "" and row["predicted_repeat_count"] == ""
     assert result["myoga_loci"].exists()
     assert not (output / "query_loci.fasta").read_text().strip()
     assert not (output / "taxonomic_query_sequences.fasta").read_text().strip()
-    assert all(row["exported"] == "no" for row in read_tsv(output / "query_locus_reconstruction.tsv"))
     assert read_tsv(output / "molecule_candidate_evidence.tsv") == []
 
 
@@ -623,43 +497,8 @@ def test_legacy_wide_output_uses_upstream_short_locus_names(tmp_path):
     assert rows[0] == ["key", "Access_number", "Lp03"]
 
 
-def test_fastq_read_distribution_can_call_half_allele():
-    locus = Locus(locus_id="VNTR", expected_min_repeats=3, expected_max_repeats=7)
-    predictions = [
-        ReadPrediction(
-            f"read{index}", "VNTR", 5.5, 0.95, 5, 0.05,
-            "VNTR_ASV1", 0, 0, 0, 1.0,
-            raw_repeat_count_estimate=5.48,
-            measurement_sigma=0.12,
-        )
-        for index in range(20)
-    ]
-    row = call_loci(predictions, [locus], [], min_depth=10)[0]
-    assert row["called_repeat_count"] == 5.5
-    assert row["posterior_probability"] > 0.95
-    assert row["call_status"] == "PASS"
-    assert row["allele_distribution"].startswith("5.5:")
 
 
-def test_read_predictor_retains_unrounded_measurement():
-    locus = Locus(locus_id="VNTR", expected_min_repeats=3, expected_max_repeats=7)
-    feature = make_repeat_feature("half", "ATG" * 5 + "A", repeat_count=5.5)
-    memberships = [
-        {
-            "read_id": "half",
-            "locus_id": "VNTR",
-            "variant_id": "VNTR_ASV1",
-            "insertions_vs_representative": 0,
-            "deletions_vs_representative": 0,
-            "substitutions_vs_representative": 0,
-            "aligned_repeat_sequence": "ATG",
-            "aligned_representative_sequence": "ATG",
-        }
-    ]
-    prediction = predict_read_alleles([feature], [locus], memberships)[0]
-    assert prediction.predicted_repeat_count == 5.5
-    assert prediction.raw_repeat_count_estimate == 5.5
-    assert prediction.measurement_sigma is not None
 
 
 def test_assembly_report_uses_default_band_intensity_without_depth(tmp_path):
@@ -691,7 +530,6 @@ def test_cli_has_conventional_output_and_thread_options():
     assert call_args.outdir == "run"
     assert call_args.threads == 4
     assert call_args.min_depth == 3
-    assert call_args.repeat_range_tolerance == 1.0
 
     default_call_args = parser.parse_args(
         ["call", "-p", "primers.tsv", "-i", "sample.fastq.gz"]
@@ -701,20 +539,8 @@ def test_cli_has_conventional_output_and_thread_options():
     assert default_call_args.min_qscore == 15.0
     assert default_call_args.sample_mode == "metagenome"
     assert default_call_args.recruitment_preset is None
-    assert default_call_args.recruitment_min_identity == 0.9
-    assert default_call_args.recruitment_min_aligned_bp == 100
-    assert default_call_args.recruitment_min_locus_margin == 10
     assert default_call_args.recruitment_database is None
-    assert default_call_args.min_secondary_reads == 2
-    assert default_call_args.max_confidence_depth == 25.0
-    assert default_call_args.min_mixture_fraction == 0.01
     assert default_call_args.minimap2_bin == "minimap2"
-    assert default_call_args.no_locus_mapping is False
-    assert default_call_args.min_mapping_quality == 0
-    assert default_call_args.min_base_quality == 20
-    assert default_call_args.min_snp_depth == 3
-    assert default_call_args.min_snp_alternate_reads == 2
-    assert default_call_args.min_snp_frequency == 0.2
     assert default_call_args.max_primer_mismatches == 2
     assert not hasattr(default_call_args, "phylogenetics")
 
@@ -812,73 +638,6 @@ def test_assembly_read_support_runs_minimap2(tmp_path, monkeypatch):
     assert depth["VNTR_01"] == {"mapped_reads": 1, "mean_coverage": 1.0}
 
 
-def test_minimap2_command_and_reference_relative_snp_parser(tmp_path):
-    reference = tmp_path / "references.fasta"
-    reads = tmp_path / "reads.fastq"
-    assert build_minimap2_map_command(reference, reads, 4, preset="sr") == [
-        "minimap2",
-        "-a",
-        "-t",
-        "4",
-        "-x",
-        "sr",
-        str(reference),
-        str(reads),
-    ]
-
-    sam = tmp_path / "locus.sam"
-    sam.write_text(
-        "@HD\tVN:1.6\tSO:unsorted\n"
-        "@SQ\tSN:VNTR_ASV1\tLN:4\n"
-        "q1\t0\tVNTR_ASV1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
-        "q2\t0\tVNTR_ASV1\t1\t60\t4M\t*\t0\t0\tACGT\tIIII\n"
-        "q3\t0\tVNTR_ASV1\t1\t60\t4M\t*\t0\t0\tACGA\tIIII\n"
-        "q4\t0\tVNTR_ASV1\t1\t60\t4M\t*\t0\t0\tACGA\tIIII\n"
-    )
-    references = {
-        "VNTR_ASV1": {
-            "reference_name": "VNTR_ASV1",
-            "locus_id": "VNTR",
-            "reference_variant_id": "VNTR_ASV1",
-            "reference_read_id": "q1",
-            "sequence": "ACGT",
-        }
-    }
-    queries = {
-        query_id: {
-            "read_id": query_id,
-            "locus_id": "VNTR",
-            "expected_reference": "VNTR_ASV1",
-        }
-        for query_id in ("q1", "q2", "q3", "q4")
-    }
-    summary, snps = parse_minimap2_sam(
-        sam,
-        references,
-        queries,
-        "SAMPLE",
-        min_snp_depth=4,
-        min_snp_alternate_reads=2,
-        min_snp_frequency=0.4,
-    )
-    assert summary[0]["mapped_reads"] == 4
-    assert summary[0]["mean_depth"] == 4.0
-    assert summary[0]["coverage_percent"] == 100.0
-    assert summary[0]["snp_count"] == 1
-    assert snps == [
-        {
-            "sample_id": "SAMPLE",
-            "locus_id": "VNTR",
-            "reference_variant_id": "VNTR_ASV1",
-            "position": 4,
-            "reference_base": "T",
-            "alternate_base": "A",
-            "depth": 4,
-            "alternate_depth": 2,
-            "alternate_frequency": 0.5,
-            "mean_alternate_base_quality": 40.0,
-        }
-    ]
 
 
 def test_assembly_alignment_depth_from_sam(tmp_path):

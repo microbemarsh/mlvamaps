@@ -9,13 +9,11 @@ from .sequence import repeat_motif_statistics
 from .allele_inference import CONFIDENCE_FIELDS
 
 
-GENOTYPE_FIELDS = ["sample", "locus", "genotype_status", "repeat_count", "repeat_lower_bound",
-    "repeat_interval_low", "repeat_interval_high", "independent_support", "full_span_support",
+GENOTYPE_FIELDS = ["sample", "locus", "genotype_status", "repeat_count", "repeat_count_raw",
+    "independent_support", "full_span_support",
     "left_anchor_support", "right_anchor_support", "both_anchor_support", "ambiguous_locus_support", "forward_support",
-    "reverse_support", "inference_tier", "candidate_distribution", "log_likelihood_gap",
-    "computational_fallback", "reason", "error_model"]
-GENOTYPE_FIELDS += [field for field in CONFIDENCE_FIELDS + ["repeat_count_raw", "second_best_repeat_count"]
-                    if field not in GENOTYPE_FIELDS]
+    "reverse_support", "candidate_distribution", "reason", "error_model"]
+GENOTYPE_FIELDS += [field for field in CONFIDENCE_FIELDS if field not in GENOTYPE_FIELDS]
 SEQUENCE_FIELDS = ["sample", "locus", "sequence_id", "independent_support", "repeat_count",
     "raw_repeat_count", "repeat_sequence", "repeat_pattern", "partial_terminal_bases",
     "motif_mismatches", "product_sequence"]
@@ -39,9 +37,8 @@ def write_evidence_reports(calls, evidence, loci, outdir, thresholds, *, round_t
         right = {row.molecule_id for row in rows if row.right_boundary_span or row.full_repeat_span or row.metadata.get("right_anchor")}
         left -= ambiguous_molecules
         right -= ambiguous_molecules
-        span_support = call.get("landmark_direct_molecules", 0)
-        call.update(left_anchor_support=max(len(left), span_support), right_anchor_support=max(len(right), span_support),
-                    both_anchor_support=max(len(left & right), span_support))
+        call.update(left_anchor_support=len(left), right_anchor_support=len(right),
+                    both_anchor_support=len(left & right))
         for row in measured:
             product = row.metadata.get("product_sequence")
             if (product and not set(product) - set("ACGT") and row.direct_product_measurement
@@ -55,64 +52,41 @@ def write_evidence_reports(calls, evidence, loci, outdir, thresholds, *, round_t
                 groups[product].add(molecule)
                 product_sizes[product].add((allele, raw))
         direct = sum(map(len, groups.values()))
-        fallback = call.get("computational_fallback", "")
         reason = call.get("estimation_reason", "")
-        if call["status"] == "mixed" or call.get("possible_secondary"):
-            status, reason = "POSSIBLE_MIXTURE", "Independent secondary-allele evidence; strain mixture is not confirmed."
-        elif call.get("landmark_conflict"):
-            status, reason = "UNRESOLVED", "The observed lengths disagree."
-        elif call.get("conflicting_bound_support", 0) >= max(1, thresholds.minimum_molecules):
-            status, reason = "UNRESOLVED", "The selected allele conflicts with independently observed lower bounds."
-        elif fallback:
-            status, reason = "UNRESOLVED", fallback
-        elif call.get("estimate_source") == "landmark_conditional_chain":
-            status, reason = "CONDITIONAL_CHAIN", call["estimation_reason"]
-        elif call.get("estimate_source") == "landmark_fragment_range":
-            status, reason = "CONDITIONAL_FRAGMENT_RANGE", call["estimation_reason"]
-        elif not call["molecule_support"] and ambiguous and call.get("estimate_source") != "landmark_lower_bound":
-            status, reason = "AMBIGUOUS_LOCUS", "Competing locus assignments; these molecules do not vote for an allele."
-        elif call.get("prior_only"):
-            status, reason = "PRIOR_ONLY", call["estimation_reason"]
-        elif call.get("repeat_lower_bound") and call.get("estimate_source") == "partial_repeat_likelihood":
-            status, reason = "LOWER_BOUND", "Anchored terminal repeat supplies a lower bound; the point estimate depends on the locus prior."
-        elif (call["repeat_count"] in ("", None) and call.get("repeat_lower_bound")
-              and (call.get("upper_unbounded") or not call.get("finite_length_support"))):
-            status, reason = "LOWER_BOUND", "Anchored terminal repeat sequence; the opposite boundary is unobserved."
-        elif call["repeat_count"] in ("", None):
-            status, reason = "UNRESOLVED", reason or ("No recruited evidence." if not rows else "Insufficient identifiable allele evidence.")
-        elif (call["status"] == "called" and direct >= max(3, thresholds.minimum_molecules)
-              and measured and all(row.measured_repeat_count == call["repeat_count"]
-                  and not row.quality_flags and (row.repeat_sigma or 1) <= .25
-                  and not set(row.metadata.get("product_sequence", "")) - set("ACGT") for row in measured)
-              and not call.get("derived_molecule_support")):
-            status, reason = "EXACT", "Independent unambiguous complete products agree with the reported allele."
-        elif call.get("estimate_source") == "landmark_direct_span" and call.get("call_accepted"):
-            status, reason = "DIRECT_SPAN", call["estimation_reason"]
-        else:
+        if call["status"] == "called":
+            exact = (direct >= max(3, thresholds.minimum_molecules) and measured
+                     and all(row.measured_repeat_count == call["repeat_count"] and not row.quality_flags
+                             and not set(row.metadata.get("product_sequence", "")) - set("ACGT") for row in measured))
+            status, reason = (("EXACT", "Independent unambiguous complete products agree with the reported allele.")
+                              if exact else ("RECONSTRUCTED", f"Product rebuilt by {call['inference_method'].replace('_', ' ')}."))
+        elif call["status"] == "estimated":
             status = "ESTIMATED"
-            reason = reason or "Coverage, measurement uncertainty, or reconstruction does not meet EXACT criteria."
+        elif call["status"] == "low_coverage":
+            status = "LOW_COVERAGE"
+            reason = f"Rebuilt product predicts {call['predicted_repeat_count']}, but too few molecules support it."
+        elif not rows:
+            status, reason = "UNRESOLVED", "No recruited evidence."
+        elif not call["molecule_support"] and ambiguous:
+            status, reason = "AMBIGUOUS_LOCUS", "Competing locus assignments; these molecules do not vote for an allele."
+        else:
+            status = "UNRESOLVED"
         if call.get("call_rejection_reason"):
             reason += " Call withheld: " + str(call["call_rejection_reason"])
         call["genotype_status"] = status
-        call["confidence_reason"] = reason + " Model support is not calibrated accuracy."
-        call["inference_tier"] = max([call.get("inference_tier", 0)] + [row.metadata.get("inference_tier", 0) for row in rows])
+        call["confidence_reason"] = reason
         summaries.append(dict(sample=call["sample"], locus=call["locus"], genotype_status=status,
-            repeat_count=call["repeat_count"], repeat_lower_bound=call.get("repeat_lower_bound", ""),
-            repeat_interval_low=call.get("repeat_interval_low", ""), repeat_interval_high=call.get("repeat_interval_high", ""),
+            repeat_count=call["repeat_count"], repeat_count_raw=call["repeat_count_raw"],
             full_span_support=call["full_span_support"],
             left_anchor_support=call["left_anchor_support"], right_anchor_support=call["right_anchor_support"],
             both_anchor_support=call["both_anchor_support"],
             ambiguous_locus_support=ambiguous,
             forward_support=support(lambda row: "forward" in row.orientation),
             reverse_support=support(lambda row: "reverse" in row.orientation),
-            inference_tier=max([call.get("inference_tier", 0)] + [row.metadata.get("inference_tier", 0) for row in rows]),
-            candidate_distribution=call["candidate_distribution"], log_likelihood_gap=call.get("log_likelihood_gap", ""),
-            computational_fallback=fallback, reason=reason,
+            candidate_distribution=call["candidate_distribution"], reason=reason,
             error_model=json.dumps(next((row.metadata["error_model"] for row in rows if "error_model" in row.metadata), {}), sort_keys=True),
             **{field: call.get(field, "") for field in CONFIDENCE_FIELDS
-               if field not in {"genotype_status", "repeat_interval_low", "repeat_interval_high", "computational_fallback", "independent_support"}},
-            independent_support=call.get("independent_support", call["molecule_support"]),
-            repeat_count_raw=call.get("repeat_count_raw", ""), second_best_repeat_count=call.get("second_best_repeat_count", "")))
+               if field not in {"genotype_status", "independent_support"}},
+            independent_support=call.get("independent_support", call["molecule_support"])))
         locus = locus_by_id[call["locus"]]
         for product, molecules in sorted(groups.items()):
             if len(molecules) < max(3, thresholds.minimum_molecules) or len(product_sizes[product]) != 1:
