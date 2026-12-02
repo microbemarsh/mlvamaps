@@ -145,15 +145,17 @@ use these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `repeat_count`, `repeat_count_raw`, `product_size_bp` | Assembly-caller count, raw value and calibrated product size of the rebuilt product. `repeat_count` is blank unless the status is `PASS`, or `ESTIMATED` with a single-allele interval. |
-| `predicted_repeat_count` | The sized product's count, also kept when depth is too low, or the length model's most likely allele (blank when the interval is unbounded). Never substitute it into fingerprints or distances. |
-| `repeat_interval_low`, `repeat_interval_high` | Length-model 95% interval on the allele scale; `high` is blank when unbounded. |
-| `inference_method`, `estimation_method` | Product source: `complete_product_consensus`, `local_assembly` or `mapped_window_consensus`; `read_pair_length_model` for `ESTIMATED`; blank otherwise. |
+| `repeat_count`, `repeat_count_raw`, `product_size_bp` | The count, raw value and (for a rebuilt product) calibrated product size. Filled for every locus with reads; blank only for `NOT_FOUND`. |
+| `call_confidence` | `high` for `PASS`. For `graph_path_likelihood` and `graph_path_mixture`, from the allele's posterior probability (in `allele_confidence`): `high` at 0.99 or more, `moderate` at 0.9 or more. `moderate` for an out-of-range or shared-locus product, a direct landmark span or a single-allele length-model interval; `low` otherwise. |
+| `predicted_repeat_count` | Same as `repeat_count`; kept for older readers. |
+| `repeat_interval_low`, `repeat_interval_high` | 95% interval on the allele scale from the length model, or the plausible known alleles from the reference-allele likelihood; `high` is blank when unbounded. |
+| `inference_method`, `estimation_method` | Product source (`complete_product_consensus`, `local_assembly`, `mapped_window_consensus`) or estimate source (`landmark_direct_span`, `graph_path_likelihood`, `graph_path_mixture`, `read_pair_length_model`, `landmark_chain`, `landmark_fragment_range`, `reference_allele_likelihood`, `landmark_lower_bound`). |
 | `estimation_reason`, `call_rejection_reason` | Why there is no product, or why its count was not accepted. |
 | `read_depth` (`presence_support`) | Distinct molecules detected at the locus. Mates and repeated alignments share one molecule. |
 | `primary_read_depth` (`molecule_support`) | Molecules supporting the rebuilt product. |
-| `allele_distribution` (`candidate_distribution`) | Share of complete-product molecules at each measured allele. |
-| `secondary_alleles`, `second_best_probability` | The next most common measured allele and its share; a minority allele is never called. |
+| `allele_distribution` (`candidate_distribution`) | Product calls: share of complete-product molecules at each measured allele. `graph_path_mixture`: each allele's share of genome copies. `graph_path_likelihood`: posterior of each candidate allele. |
+| `secondary_alleles`, `second_best_probability` | The next allele and its share (or, for `graph_path_likelihood`, the runner-up and its posterior). A minority allele is reported here, never as the count. |
+| `mixture_status` | `MIXED` when the short-read mixture step found more than one allele; otherwise `SINGLE`. |
 | `genotype_status`, `confidence_reason` | Evidence label and explanation from `genotype_evidence.tsv`. |
 | `independent_support` | Molecules supporting the product. |
 
@@ -227,10 +229,11 @@ filename order and assigns the historical zero-padded `key` values.
 
 | `calls.tsv` status | Meaning |
 | --- | --- |
-| `PASS` | Product rebuilt and sized, supported by at least `--min-depth` (or `--short-min-informative-molecules`) molecules. |
-| `LOW_DEPTH` | Product sized but supported by too few molecules; count blank, value in `predicted_repeat_count`. |
-| `PRESENT_COUNT_UNKNOWN` | Reads at the locus but no product, or the product failed assembly PCR. |
-| `ESTIMATED` | Paired short reads, no product: read-pair length model. Count filled only when its whole 95% interval is one allele; otherwise blank, with `predicted_repeat_count` and `repeat_interval_low`/`repeat_interval_high`. |
+| `PASS` | Product rebuilt with at least `--min-depth` molecules (`--short-min-informative-molecules` for Illumina) and sized by the assembly caller. |
+| `LOW_DEPTH` | Product rebuilt from fewer molecules. The count is reported; `call_confidence` is `low`. |
+| `OUT_OF_RANGE` | Product rebuilt but outside the panel's assembly PCR size bounds; sized directly from its primers. |
+| `AMBIGUOUS` | The locus shares primers and flanks with another, so its reads fit both equally; the product rebuilt from them is reported for each. |
+| `ESTIMATED` | No single product. The most likely count from the first source that gives one: a read spanning both flank landmarks, candidate paths through the locus graph scored against the reads (short reads), the read-pair length model (paired reads), a landmark chain or fragment range, then the reference-allele likelihood (or the measured tract lower bound). `estimation_method` names the source; `repeat_interval_low`/`repeat_interval_high` give the interval where one exists. |
 | `NOT_FOUND` | No reads at the locus. |
 
 | `genotype_evidence.tsv` status | Meaning |

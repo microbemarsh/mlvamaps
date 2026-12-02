@@ -78,16 +78,97 @@ The same alignments are reused for reference classification.
 products to `short_read_microassembly.fasta` and keeps the filtered reads and
 `candidate_mapping/candidate_alignments.bam`.
 
-When the graph cannot give one path, the locus is `PRESENT_COUNT_UNKNOWN` and
-`evidence` names the reason: `repeat cycle`, `competing paths`, `no path`,
+When the graph cannot give one path, `evidence` names the reason: `repeat cycle`, `competing paths`, `no path`,
 `insufficient coverage`, `short anchors`, `ambiguous flanks`, `graph limit` or
 `fragment diversity limit`. This is the main gap against shovill: arrays about
-as long as a read, and noisy reads, often fail here. For paired reads these
-loci then go to the read-pair length model below.
+as long as a read, and noisy reads, often fail here. These loci then get an
+`ESTIMATED` count: first from a read spanning both flank landmarks, then from
+candidate paths through the same graph, then (paired reads) the read-pair
+length model, then landmark chains or fragment ranges, and finally the
+reference-allele likelihood.
+
+## Candidate paths
+
+Where the graph forks or cycles, `candidate_paths` enumerates every bounded
+flank-to-flank walk instead of stopping: each branch at a fork, and each number
+of turns around a repeat cycle. It tries the largest word size first, needs two
+molecules per edge, and drops a branch with under 10% of its strongest
+sibling's support (recurrent sequencing errors). Read pairs lying wholly inside
+the tract, which no flank can recruit, are added to the locus's fragments so a
+tract longer than a fragment still joins across its middle. More than 512 walks
+or 2,000,000 graph steps abandons the locus to the next estimate.
+
+`path_log_likelihoods` then scores each walk against the fragments themselves:
+
+- **Read content:** each read is placed on the walk with at most three
+  mismatches. A read that fits another walk but not this one is strong evidence
+  against it. This uses whole reads, so it resolves variant units that the
+  graph's word size cannot.
+- **Fragment length:** each placed pair implies a fragment length, scored
+  against the sample's fitted library. A read in a perfect repeat is summed over
+  every position it fits.
+- **A mate beyond the product:** the fragment must be long enough to carry it
+  past the walk's end.
+- **Depth:** each base of tract is charged the fragments it should have
+  produced at the sample's fragment start rate, which stops a longer walk from
+  winning only because reads fit it in more places.
+
+Each allele takes its best walk's score, giving a posterior over alleles
+(`allele_confidence`; `high` at 0.99 or more, `moderate` at 0.9 or more). The
+best walk of the best allele is sized by the assembly caller, and the 95%
+credible set is in `repeat_interval_low`/`repeat_interval_high`. Unpaired reads,
+or a sample with no fitted library, use read content only and report a count
+only when one allele has at least 0.9 of the posterior.
+
+Limits:
+- These scores assume one genome; `--sample-mode metagenome` uses the mixture
+  step below instead.
+- A perfect repeat longer than a read is decided by fragment length and depth
+  alone. With units under about 20 bp this is often one unit off at 40x; the
+  posterior is then spread and the confidence is `low`.
+- Loci sharing a motif cannot keep interior pairs, so their arrays longer than
+  a fragment rely on the pooled pair count.
+
+## Mixtures of strains
+
+With `--sample-mode metagenome` a locus may hold several alleles, and scoring
+the reads as one genome fails: a second strain's reads count as evidence
+against the major allele. So the candidate paths are scored per fragment
+(`fragment_log_likelihoods`) and `fit_mixture` looks for the fewest paths that
+together explain the fragments:
+
+- **Paths from every graph size.** A strain at a low share is too thinly covered
+  to join the flanks in the largest graphs, so walks from all word sizes are
+  pooled, and a branch needs only 5% of its strongest sibling.
+- **Shares under the sample's known depth.** Each path's share of genome copies
+  is fitted by EM. The strains' fragment rates must add up to the sample's
+  fragment start rate, so a longer path still pays for the fragments it should
+  have produced.
+- **A second path must earn its place.** It joins only if it raises the log
+  likelihood by 10. Neighbouring copy numbers of a perfect repeat score almost
+  alike and are not reported as two strains.
+- **Pairs are searched directly.** The best single path of a two-strain sample
+  is often a hybrid of both, so the best pair is searched among the paths that
+  score well alone or beside the best one, then a third path may be added.
+
+The allele with the largest share is the count (`estimation_method`
+`graph_path_mixture`). The others go to `secondary_alleles` with their shares in
+`allele_distribution`, and `mixture_status` is `MIXED`. `call_confidence`
+compares the fit with the best one whose major allele differs. A locus whose
+product was rebuilt keeps its `PASS` count; the mixture only adds its secondary
+alleles, and only when its major allele is that same count.
+
+Limits:
+- Two strains differing in a perfect repeat longer than a read cannot be
+  separated: fragment lengths from both blur into one distribution, and a
+  single in-between count is reported at `low` confidence.
+- A minor strain's allele is often pinned less firmly than its presence. When
+  several counts would serve nearly as well, `estimation_reason` gives the range.
+- Shares under about 15% at 40x total depth are usually too thin to form a path.
 
 ## Read-pair length model
 
-For paired reads, a locus with no rebuildable product gets a GangSTR-style
+For paired reads, a locus with no product and no usable candidate path gets a GangSTR-style
 likelihood over its physical tract length L (`mlvamaps/repeat_length_model.py`).
 Each fragment is placed by a read sharing 21 bases with a flank of the observed
 reference, and scored conditional on that placement:
@@ -105,22 +186,24 @@ reference, and scored conditional on that placement:
   reads pooled over all loci, and its uncertainty widens the interval.
 
 The fragment-length distribution is fitted in the same sample from loci whose
-product was rebuilt, so their L is known. Without at least 20 flank-spanning
-pairs at such loci the model does not run.
+product was rebuilt or whose tract a read spans directly, so their L is known.
+Without at least 20 flank-spanning pairs at such loci the model does not run.
 
 The result is a 95% likelihood-ratio interval on L, converted to the panel's
 allele scale through the reference flank lengths and the MLVA_finder size
-formula. `repeat_count` is filled only when the whole interval rounds to one
-allele. Otherwise it stays blank, with `predicted_repeat_count` and
-`repeat_interval_low`/`repeat_interval_high`. An unbounded upper end gives only
-`repeat_interval_low`. `estimation_reason` lists the pairs used and the fitted
-fragment length.
+formula. `repeat_count` is always the most likely allele. `call_confidence` is
+`moderate` when the whole interval rounds to that allele and `low` otherwise.
+When the upper end is unbounded, the count is the lowest allele the data
+allow. `estimation_reason` lists the pairs used and the fitted fragment length.
 
 Limits:
 - A sample indel between a primer and the repeat shifts this estimate, but not
   rebuilt-product calls.
 - Copies of the motif elsewhere in the genome inflate the pure-repeat pair
-  count. Loci sharing a motif within the panel are excluded from that count.
+  count. Loci sharing a motif within the panel pool their pairs; loci of known
+  length take their expected share and the rest is split equally among the
+  unresolved ones. When more than one is unresolved the split is a guess, so
+  the interval runs from none of the pairs to all of them.
 - In simulation (6 bp motif, 350 +/- 35 bp fragments, 150 bp reads, eight
   calibration loci), tracts up to a few hundred bp are within about one unit at
   30-100x. Tracts several times the fragment length are within about 5% at 100x
@@ -132,7 +215,7 @@ Limits:
 Each QC-passing fragment also feeds the landmark index, including read-end
 junction words. `--short-fragment-bounds MIN MAX` adds physical fragment-limit
 intervals for unspanned tracts in paired isolate libraries. All of this goes to
-`landmark_distances.tsv` only and does not change calls.
+`landmark_distances.tsv`, and supplies the estimate for loci without a product.
 [Method](landmark-distances.md)
 
 ## Matching assembly fingerprints
@@ -228,8 +311,8 @@ mlvamaps call -p examples/illumina_demo/panel.tsv \
   file independently.
 - **Many ambiguous pairs:** use a reference build with longer, divergent flanks
   and review similar loci in the panel.
-- **`PRESENT_COUNT_UNKNOWN` with a local-assembly reason:** the reads did not
-  give one product. Do not fill in the expected-range midpoint.
+- **`ESTIMATED` with `low` confidence:** the reads did not give one product.
+  Check `estimation_method` and the interval before relying on the count.
 - **Database predates the context schema:** rebuild it with `build-reference`.
 - **MYOGA row does not attach to a tip:** make `genome_id` exactly equal the
   Newick label.

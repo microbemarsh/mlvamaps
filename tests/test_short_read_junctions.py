@@ -74,17 +74,21 @@ def test_paired_gzip_counts_and_intervals_against_assembly(tmp_path, seed):
     bounded = run("bounded", [*fq, "--short-fragment-bounds", "300", "328"])
     with (tmp_path / "bounded" / "landmark_distances.tsv").open() as handle:
         audit = {r["locus_id"]: r for r in csv.DictReader(handle, delimiter="\t")}
-    # No read contains a forward primer, so no product (and no count) can be
-    # rebuilt, as for an assembler. The landmark table still measures the tracts.
+    # No read contains a forward primer, so no product can be rebuilt. Reads
+    # spanning both flank landmarks still measure the tract directly.
     for name, count in (("integer", "21"), ("fractional", "21.5")):
         assert assembly[name]["repeat_count"] == count
-        assert default[name]["repeat_count"] == bounded[name]["repeat_count"] == ""
+        assert default[name]["repeat_count"] == bounded[name]["repeat_count"] == count
+        assert default[name]["status"] == "ESTIMATED" and default[name]["call_confidence"] == "moderate"
         assert audit[name]["calibrated_direct_repeat_count"] == count
         assert int(audit[name]["read_end_span_molecules"]) == 8
     for name in ("gap", "broad"):
         assert assembly[name]["repeat_count"] == "60"
-        assert default[name]["repeat_count"] == bounded[name]["repeat_count"] == ""
+        # Without fragment bounds, opposite-flank pairs give only a lower bound.
+        assert default[name]["call_confidence"] == "low"
+        assert 0 < float(default[name]["repeat_count"]) <= 60
         assert audit[name]["opposite_flank_pairs"] == "8"
+    assert bounded["gap"]["repeat_count"] == "60"
     assert audit["gap"]["calibrated_fragment_range_count"] == "60"
     assert audit["gap"]["fragment_tract_low_bp"] == audit["gap"]["fragment_tract_high_bp"] == "240"
     assert (audit["broad"]["fragment_tract_low_bp"], audit["broad"]["fragment_tract_high_bp"]) == ("228", "256")

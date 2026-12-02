@@ -47,17 +47,25 @@ Where the product comes from:
 
 A count is accepted (`PASS`) when at least `--min-depth` molecules support the
 product (`--short-min-informative-molecules` for Illumina; default 3 for both).
-Fewer gives `LOW_DEPTH`, with the value kept in `predicted_repeat_count`. Reads
-without a rebuildable product give `PRESENT_COUNT_UNKNOWN` with the reason, or
-for paired short reads `ESTIMATED` from the read-pair length model. A
-locus with two alleles is called at its majority product, as an assembler would.
-Only `PASS` counts, and `ESTIMATED` counts whose 95% interval is a single
-allele, enter fingerprints and repeat distances. Missing counts are
+Fewer gives `LOW_DEPTH` with the count still reported. Every locus with reads
+gets a count: without a single rebuildable product it is `ESTIMATED` from
+landmark distances, candidate paths through the locus graph scored against the
+reads, the read-pair length model (paired reads) or the reference-allele
+likelihood, with `call_confidence`, `estimation_method` and an interval. A
+locus with two alleles is called at its majority allele; short-read metagenomes
+fit a mixture and list the other strains' alleles and shares as secondary.
+All counts enter fingerprints and repeat distances; filter on `status` or
+`call_confidence` to keep only `PASS`. Loci with no reads are `NOT_FOUND` and
 blank, never zero.
 
-On a synthetic challenge set compared with an assembly of the true products,
-FASTQ agrees at 8/15 loci for paired short reads and 11/15 for long reads and
-never reports a different count; the rest are blank.
+On a synthetic challenge set, long reads give the true count at all 13 loci
+with reads and paired short reads at 11; the two misses are low-confidence
+estimates for arrays longer than a fragment. On simulated whole genomes at
+even 40x coverage (`scripts/realistic_fastq_benchmark.py`, 16 loci), long reads
+match the assembly at 16/16 loci and paired short reads at 65 of 80 locus calls
+over five isolates and 61 of 80 (major strain) over five 70/30 two-strain
+metagenomes, with every high-confidence call correct; the misses are perfect
+repeats longer than a read.
 [Per-locus table](docs/reference/assembly-fastq-concordance.tsv) ·
 [FASTQ workflow](docs/workflows/fastq.md)
 

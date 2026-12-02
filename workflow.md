@@ -73,15 +73,16 @@ supply FASTQ mapping or counts.
 
 | Status | Meaning |
 | --- | --- |
-| `PASS` | Product sized and supported by at least the minimum molecules. |
-| `LOW_DEPTH` | Product sized, too few molecules; count blank, value in `predicted_repeat_count`. |
-| `PRESENT_COUNT_UNKNOWN` | Reads present but no product; `evidence` gives the reason. |
-| `ESTIMATED` | Paired short reads, no product: read-pair length model. Count filled only when its whole 95% interval is one allele; otherwise blank, with `predicted_repeat_count` and `repeat_interval_low`/`repeat_interval_high`. |
+| `PASS` | Product rebuilt with at least `--min-depth` molecules (`--short-min-informative-molecules` for Illumina) and sized by the assembly caller. |
+| `LOW_DEPTH` | Product rebuilt from fewer molecules. The count is reported; `call_confidence` is `low`. |
+| `OUT_OF_RANGE` | Product rebuilt but outside the panel's assembly PCR size bounds; sized directly from its primers. |
+| `AMBIGUOUS` | The locus shares primers and flanks with another, so its reads fit both equally; the product rebuilt from them is reported for each. |
+| `ESTIMATED` | No single product. The most likely count from the first source that gives one: a read spanning both flank landmarks, candidate paths through the locus graph scored against the reads (short reads), the read-pair length model (paired reads), a landmark chain or fragment range, then the reference-allele likelihood (or the measured tract lower bound). `estimation_method` names the source; `repeat_interval_low`/`repeat_interval_high` give the interval where one exists. |
 | `NOT_FOUND` | No reads at the locus. |
 
-A second allele at a locus is not called: like an assembler, the caller keeps
-the majority product. The minority appears in `secondary_alleles` and
-`allele_distribution`. Missing counts are never converted to zero.
+A locus has one count: the majority product, or for short-read metagenomes the
+allele with the largest share of the fitted mixture. Other alleles appear in
+`secondary_alleles` and `allele_distribution`. Missing counts are never converted to zero.
 
 During QC, every read also feeds a landmark index (exact flank and interruption
 words). `landmark_distances.tsv` records physical spans, chains and lower

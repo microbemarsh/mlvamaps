@@ -56,6 +56,7 @@ def run_unified_fastq_inference(
     geometries: dict | None = None,
     repeat_pairs=None,
     inference_limits: InferenceThresholds | None = None,
+    single_genome: bool = True,
 ) -> tuple[list[dict[str, object]], list[CandidateEvidence], dict[tuple[str, str], int | float], dict[str, Path]]:
     """Map observed loci, measure molecules, and optionally retain mappings for typing.
 
@@ -101,11 +102,11 @@ def run_unified_fastq_inference(
         reference_alignments.extend(alignments)
     from .mapped_reconstruction import recruit_mapping_fragments
 
-    ambiguous_assignments = {}
+    ambiguous_assignments, shared_pools = {}, {}
     if technology == "illumina":
         recruited_fragments = recruit_mapping_fragments(
             alignments, contexts, recruited_fragments, unmapped_mates,
-            ambiguous_assignments=ambiguous_assignments,
+            ambiguous_assignments=ambiguous_assignments, shared_pools=shared_pools,
         )
         owners = {name: locus for locus, pool in recruited_fragments.items() for name in pool}
         inference_alignments = [row for row in alignments if owners.get(row.molecule_id) == row.locus_id]
@@ -116,7 +117,7 @@ def run_unified_fastq_inference(
         )
     else:
         pools = recruit_mapping_fragments(alignments, contexts, ambiguous_assignments=ambiguous_assignments,
-                                         allow_multi_locus=True)
+                                         allow_multi_locus=True, shared_pools=shared_pools)
         owners = {(locus, name) for locus, pool in pools.items() for name in pool}
         inference_alignments = [row for row in alignments if (row.locus_id, row.molecule_id) in owners]
         evidence = extract_long_read_evidence(inference_alignments, contexts, loci, technology,
@@ -199,53 +200,178 @@ def run_unified_fastq_inference(
             evidence.append(CandidateEvidence(locus_id, None, molecule, technology=technology,
                 candidate_loci=candidates, quality_flags=("ambiguous_locus",), evidence_tier="ambiguous_locus"))
     evidence_at = perf_counter()
-    assembled, assembly_reasons = {}, {}
-    if technology == "illumina" and not short_no_assembly:
+
+    def local_assemblies(evidence, pools, mapped, target_loci):
         # Short reads rarely span a whole product, so rebuild it from the
         # locus's recruited fragments as an assembler would.
+        assembled, reasons = {}, {}
+        if technology != "illumina" or short_no_assembly:
+            return assembled, reasons
         from .short_read_fragments import assemble_fragments
 
         complete = defaultdict(set)
         for row in evidence:
             if row.direct_product_measurement and row.metadata.get("product_sequence"):
                 complete[row.locus_id].add(row.molecule_id)
-        contexts_by_locus, mapped_by_locus = defaultdict(list), defaultdict(list)
-        for context in contexts:
-            contexts_by_locus[context.locus_id].append(context)
-        for row in inference_alignments:
+        mapped_by_locus = defaultdict(list)
+        for row in mapped:
             mapped_by_locus[row.locus_id].append(row)
-        for locus in loci:
-            pool = recruited_fragments.get(locus.locus_id, {})
+        for locus in target_loci:
+            pool = pools.get(locus.locus_id, {})
             if not pool or len(complete[locus.locus_id]) >= minimum_molecules:
                 continue
             sequence, support, reason = assemble_fragments(
-                pool, contexts_by_locus[locus.locus_id], minimum_molecules, mapped_by_locus[locus.locus_id])
+                pool, [context for context in contexts if context.locus_id == locus.locus_id],
+                minimum_molecules, mapped_by_locus[locus.locus_id])
             if sequence:
                 assembled[locus.locus_id] = (sequence, support)
             else:
-                assembly_reasons[locus.locus_id] = reason
-    calls, molecule_calls, query_products = product_calls(
-        evidence, loci, sample_id, technology, assembled=assembled, assembly_reasons=assembly_reasons,
-        minimum_molecules=minimum_molecules, round_tolerance=round_tolerance,
-        max_primer_mismatches=max_primer_mismatches, limits=thresholds)
+                reasons[locus.locus_id] = reason
+        return assembled, reasons
+
+    def call_products(evidence, target_loci, assembled, reasons):
+        return product_calls(
+            evidence, target_loci, sample_id, technology, assembled=assembled, assembly_reasons=reasons,
+            minimum_molecules=minimum_molecules, round_tolerance=round_tolerance,
+            max_primer_mismatches=max_primer_mismatches, limits=thresholds)
+
+    assembled, assembly_reasons = local_assemblies(evidence, recruited_fragments or {}, inference_alignments, loci)
+    calls, molecule_calls, query_products = call_products(evidence, loci, assembled, assembly_reasons)
+    # Loci with identical primers/flanks share reads that fit both equally.
+    # When nothing else resolves such a locus, rebuild it from those reads:
+    # the product is the same whichever copy they came from.
+    by_locus = {locus.locus_id: locus for locus in loci}
+    for index, call in enumerate(calls):
+        pool = shared_pools.get(call["locus"])
+        if call["status"] != "detected_unresolved" or not pool:
+            continue
+        locus = by_locus[call["locus"]]
+        rows = [row for row in alignments if row.locus_id == locus.locus_id and row.molecule_id in pool]
+        if technology == "illumina":
+            shared_evidence = extract_short_read_evidence(
+                rows, contexts, [locus], round_tolerance=round_tolerance,
+                max_primer_mismatches=max_primer_mismatches, recruited_fragments={locus.locus_id: pool})
+        else:
+            shared_evidence = extract_long_read_evidence(
+                rows, contexts, [locus], technology, round_tolerance=round_tolerance,
+                limits=thresholds, max_primer_mismatches=max_primer_mismatches)
+        shared_assembled, shared_reasons = local_assemblies(shared_evidence, {locus.locus_id: pool}, rows, [locus])
+        retried, _molecule_calls, retried_products = call_products(shared_evidence, [locus], shared_assembled, shared_reasons)
+        if retried[0]["repeat_count"] == "":
+            continue
+        partners = sorted({other for molecule in pool for other in ambiguous_assignments.get(molecule, ())}
+                          - {locus.locus_id})
+        retried[0].update(
+            status="ambiguous", confidence="moderate" if retried[0]["status"] == "called" else "low",
+            presence_support=call["presence_support"],
+            estimation_reason=(f"Reads fit {', '.join(partners) or 'another locus'} equally well; "
+                               f"the product rebuilt from them is reported for each. "
+                               + str(retried[0].get("estimation_reason", ""))).strip())
+        calls[index] = retried[0]
+        query_products.update(retried_products)
+    from .allele_inference import apply_landmark_estimates, apply_mapping_estimates
+    landmark_table = []
+    if landmarks is not None:
+        from .landmark_call import landmark_rows
+        landmark_table = landmark_rows(loci, contexts if database_path else [], landmarks, round_tolerance)
+    # A read spanning both flank landmarks measures the tract directly.
+    apply_landmark_estimates(calls, landmark_table, direct_only=True)
+    unresolved = {call["locus"] for call in calls if call["status"] == "detected_unresolved"}
+    recruited = recruited_fragments or {}
+    pools = {locus_id: {**recruited.get(locus_id, {}),
+                        **(shared_pools.get(locus_id, {}) if locus_id in unresolved else {})}
+             for locus_id in set(recruited) | unresolved}
+    estimates, library, scorers = {}, None, {}
     if geometries:
-        from .allele_inference import apply_length_estimates
         from .repeat_length_model import estimate_repeat_lengths
 
-        # Loci with a rebuilt product have a known tract: they calibrate the library.
+        # Loci with a rebuilt product or a direct landmark span have a known
+        # tract: they calibrate the library.
         known = {locus_id: len(query_products[locus_id]) - geometry.left_length - geometry.right_length
                  for locus_id, geometry in geometries.items()
                  if locus_id in query_products and any(call["locus"] == locus_id and call["status"] == "called"
                                                        for call in calls)}
+        direct = {call["locus"] for call in calls if call["inference_method"] == "landmark_direct_span"}
+        for row in landmark_table:
+            geometry = geometries.get(row["locus_id"])
+            if (row["locus_id"] in direct and geometry is not None
+                    and row["reference_nonrepeat_bp"] != "" and row["direct_tract_bp"] is not None):
+                known.setdefault(row["locus_id"], int(row["reference_nonrepeat_bp"]) + int(row["direct_tract_bp"])
+                                 - geometry.left_length - geometry.right_length)
         estimates, library = estimate_repeat_lengths(
-            geometries, recruited_fragments or {}, {name: length for name, length in known.items() if length >= 0},
-            repeat_pairs)
+            geometries, pools, {name: length for name, length in known.items() if length >= 0},
+            repeat_pairs, scorers)
+    if technology == "illumina" and not short_no_assembly:
+        # Where the locus graph forks or cycles, weigh every bounded path
+        # through it instead of giving up on the product.
+        from .allele_inference import apply_candidate_estimates, apply_mixture_estimates
+        from .short_read_fragments import (RecruitedFragment, candidate_paths, fragment_log_likelihoods,
+                                           path_log_likelihoods)
+
+        candidates = {}
+        for locus in loci:
+            pool = pools.get(locus.locus_id)
+            # A mixture is also looked for where a product was rebuilt: the
+            # product is one strain's, and the others still need reporting.
+            rebuilt = not single_genome and locus.locus_id in query_products
+            if not pool or (locus.locus_id not in unresolved and not rebuilt):
+                continue
+            locus_contexts = [context for context in contexts if context.locus_id == locus.locus_id]
+            geometry, estimate = geometries.get(locus.locus_id) if geometries else None, estimates.get(locus.locus_id)
+            unit = locus.repeat_unit_length_bp or len(locus.repeat_motif) or 1
+            if geometry is not None and estimate is not None:
+                # Search one long fragment past the read-pair estimate: its
+                # motif-based read classes run short on imperfect repeats.
+                tract = max(estimate.high_bp or 0, estimate.best_bp, estimate.low_bp) + library[0] + 4 * library[1]
+                bound = geometry.left_length + geometry.right_length + int(tract) + 3 * unit + 30
+            elif rebuilt:
+                bound = len(query_products[locus.locus_id]) + 3 * unit + int(
+                    library[0] + 4 * library[1] if library is not None else 300)
+            else:
+                bound = max((len(context.sequence) for context in locus_contexts), default=0) + 300
+            # Pairs lying inside the tract have no flank to recruit them, but
+            # they join long tracts across the middle and measure their depth.
+            interior = {name: RecruitedFragment(pair, False, False, False, "repeat_interior")
+                        for name, pair in (repeat_pairs.interior.get(locus.locus_id, {}) if repeat_pairs else {}).items()
+                        if name not in pool}
+            pool = {**pool, **interior}
+            walks, word_size = candidate_paths(
+                pool, locus_contexts, [row for row in alignments if row.locus_id == locus.locus_id
+                                       and row.molecule_id in pool],
+                minimum_fragments=minimum_molecules, max_length=min(bound, 10000),
+                # A second strain at a low share must survive as a branch, and
+                # joins up only in the smaller graphs.
+                minor_fraction=0.1 if single_genome else 0.05, every_size=not single_genome)
+            if single_genome:
+                candidates[locus.locus_id] = (walks, path_log_likelihoods(walks, pool, library), word_size,
+                                              library is not None)
+            elif walks:
+                import numpy as np
+
+                scores, stride = fragment_log_likelihoods(walks, pool, library)
+                lengths = np.array([len(walk) for walk in walks], dtype=float)
+                scorer = scorers.get(locus.locus_id)
+                if scorer is not None and geometry is not None:
+                    charges = scorer(np.maximum(lengths - geometry.left_length - geometry.right_length, 0), False)
+                else:
+                    # Without the sample's rate, use this locus's own fragments per base.
+                    charges = -(scorers.get(None) or len(scores) * stride / (np.median(lengths) + 300)) * lengths
+                candidates[locus.locus_id] = (walks, scores, stride, word_size, charges, library is not None)
+        if single_genome:
+            apply_candidate_estimates(calls, loci, candidates, scorers, geometries or {}, sample_id,
+                                      round_tolerance, max_primer_mismatches)
+        else:
+            apply_mixture_estimates(calls, loci, candidates, sample_id, round_tolerance, max_primer_mismatches)
+    if geometries:
+        from .allele_inference import apply_length_estimates
         apply_length_estimates(calls, loci, geometries, estimates, library, round_tolerance)
+    lower_bounds = apply_landmark_estimates(calls, landmark_table)
+    apply_mapping_estimates(calls, loci, alignments, contexts, technology, lower_bounds, round_tolerance)
     fragment_paths = {}
     if landmarks is not None:
         from .landmark_call import write_landmark_distances
         fragment_paths["landmark_distances"] = write_landmark_distances(
-            loci, contexts if database_path else [], landmarks, outdir, round_tolerance)
+            loci, contexts if database_path else [], landmarks, outdir, round_tolerance, landmark_table or None)
     if keep_alignments and assembled:
         fragment_paths["short_read_microassembly"] = outdir / "short_read_microassembly.fasta"
         write_fasta(((name, sequence) for name, (sequence, _support) in assembled.items()),
@@ -304,9 +430,10 @@ def common_calls_to_compatibility(calls: list[dict[str, object]]) -> list[dict[s
     statuses = {
         "called": "PASS",
         "low_coverage": "LOW_DEPTH",
-        "detected_unresolved": "PRESENT_COUNT_UNKNOWN",
         "not_found": "NOT_FOUND",
         "estimated": "ESTIMATED",
+        "out_of_range": "OUT_OF_RANGE",
+        "ambiguous": "AMBIGUOUS",
     }
     output = []
     for row in calls:
@@ -330,7 +457,8 @@ def common_calls_to_compatibility(calls: list[dict[str, object]]) -> list[dict[s
             "num_confirmed_secondary_variants": 0,
             "secondary_alleles": row["secondary_repeat"],
             "allele_distribution": row["candidate_distribution"],
-            "status": statuses[str(row["status"])],
+            "status": statuses.get(str(row["status"]), str(row["status"]).upper()),
+            "call_confidence": row["confidence"],
             "evidence": (
                 f"{row['molecule_support']} molecule(s) support the product; "
                 f"{row['direct_product_support']} complete product read(s)"

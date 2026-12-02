@@ -59,11 +59,13 @@ def write_evidence_reports(calls, evidence, loci, outdir, thresholds, *, round_t
                              and not set(row.metadata.get("product_sequence", "")) - set("ACGT") for row in measured))
             status, reason = (("EXACT", "Independent unambiguous complete products agree with the reported allele.")
                               if exact else ("RECONSTRUCTED", f"Product rebuilt by {call['inference_method'].replace('_', ' ')}."))
-        elif call["status"] == "estimated":
-            status = "ESTIMATED"
+        elif call["status"] in {"estimated", "out_of_range"}:
+            status = str(call["status"]).upper()
+        elif call["status"] == "ambiguous":
+            status = "AMBIGUOUS_LOCUS"
         elif call["status"] == "low_coverage":
             status = "LOW_COVERAGE"
-            reason = f"Rebuilt product predicts {call['predicted_repeat_count']}, but too few molecules support it."
+            reason = f"Rebuilt product gives {call['repeat_count']}, from fewer molecules than required."
         elif not rows:
             status, reason = "UNRESOLVED", "No recruited evidence."
         elif not call["molecule_support"] and ambiguous:

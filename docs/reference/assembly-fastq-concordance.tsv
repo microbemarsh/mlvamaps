@@ -1,31 +1,31 @@
-layout	locus	truth_alleles	assembly_repeat_count	fastq_repeat_count	fastq_status	reason
-challenge_paired	canonical	5	5	5	PASS	
-challenge_paired	expansion	40	40		PRESENT_COUNT_UNKNOWN	No complete product; local assembly: competing paths.
-challenge_paired	long_array	400			PRESENT_COUNT_UNKNOWN	No complete product; local assembly: insufficient coverage.
-challenge_paired	contraction	1	1	1	PASS	
-challenge_paired	interrupted	8	8	8	PASS	
-challenge_paired	partial_unit	5.5	5.5	5.5	PASS	
-challenge_paired	homopolymer	16	16	16	PASS	
-challenge_paired	long_motif	8	8		PRESENT_COUNT_UNKNOWN	No complete product; local assembly: competing paths.
-challenge_paired	noisy	16	16		PRESENT_COUNT_UNKNOWN	No complete product; local assembly: no path.
-challenge_paired	low_coverage	6	6		PRESENT_COUNT_UNKNOWN	No complete product; local assembly: insufficient coverage.
-challenge_paired	zero_coverage	6	6		NOT_FOUND	No reads at this locus.
-challenge_paired	absent				NOT_FOUND	No reads at this locus.
-challenge_paired	mixture	5;9	5	5	PASS	
-challenge_paired	ambiguous_a	5	5		PRESENT_COUNT_UNKNOWN	No complete product.
-challenge_paired	ambiguous_b	5	5		PRESENT_COUNT_UNKNOWN	No complete product.
-challenge_long	canonical	5	5	5	PASS	
-challenge_long	expansion	40	40	40	PASS	
-challenge_long	long_array	400			PRESENT_COUNT_UNKNOWN	Rebuilt product has no primer pair inside assembly product bounds.
-challenge_long	contraction	1	1	1	PASS	
-challenge_long	interrupted	8	8	8	PASS	
-challenge_long	partial_unit	5.5	5.5	5.5	PASS	
-challenge_long	homopolymer	16	16	16	PASS	
-challenge_long	long_motif	8	8	8	PASS	
-challenge_long	noisy	16	16	16	PASS	
-challenge_long	low_coverage	6	6		LOW_DEPTH	1 supporting molecule(s); 3 required.
-challenge_long	zero_coverage	6	6		NOT_FOUND	No reads at this locus.
-challenge_long	absent				NOT_FOUND	No reads at this locus.
-challenge_long	mixture	5;9	5	5	PASS	
-challenge_long	ambiguous_a	5	5		PRESENT_COUNT_UNKNOWN	No complete product.
-challenge_long	ambiguous_b	5	5		PRESENT_COUNT_UNKNOWN	No complete product.
+layout	locus	truth_alleles	assembly_repeat_count	fastq_repeat_count	fastq_status	call_confidence	estimation_method	interval
+challenge_paired	canonical	5	5	5	PASS	high		
+challenge_paired	expansion	40	40	57	ESTIMATED	low	graph_path_likelihood	47-76
+challenge_paired	long_array	400		57	ESTIMATED	low	read_pair_length_model	12.5-98.5
+challenge_paired	contraction	1	1	1	PASS	high		
+challenge_paired	interrupted	8	8	8	PASS	high		
+challenge_paired	partial_unit	5.5	5.5	5.5	PASS	high		
+challenge_paired	homopolymer	16	16	16	PASS	high		
+challenge_paired	long_motif	8	8	8	ESTIMATED	high	graph_path_likelihood	8-8
+challenge_paired	noisy	16	16	16	ESTIMATED	high	graph_path_likelihood	16-16
+challenge_paired	low_coverage	6	6	6	ESTIMATED	low	read_pair_length_model	5.5-6.5
+challenge_paired	zero_coverage	6	6		NOT_FOUND			
+challenge_paired	absent				NOT_FOUND			
+challenge_paired	mixture	5;9	5	5	PASS	high		
+challenge_paired	ambiguous_a	5	5	5	AMBIGUOUS	moderate	complete_product_consensus	
+challenge_paired	ambiguous_b	5	5	5	AMBIGUOUS	moderate	complete_product_consensus	
+challenge_long	canonical	5	5	5	PASS	high		
+challenge_long	expansion	40	40	40	PASS	high		
+challenge_long	long_array	400		400	OUT_OF_RANGE	moderate	complete_product_consensus	
+challenge_long	contraction	1	1	1	PASS	high		
+challenge_long	interrupted	8	8	8	PASS	high		
+challenge_long	partial_unit	5.5	5.5	5.5	PASS	high		
+challenge_long	homopolymer	16	16	16	PASS	high		
+challenge_long	long_motif	8	8	8	PASS	high		
+challenge_long	noisy	16	16	16	PASS	high		
+challenge_long	low_coverage	6	6	6	LOW_DEPTH	low	complete_product_consensus	
+challenge_long	zero_coverage	6	6		NOT_FOUND			
+challenge_long	absent				NOT_FOUND			
+challenge_long	mixture	5;9	5	5	PASS	high		
+challenge_long	ambiguous_a	5	5	5	AMBIGUOUS	moderate	complete_product_consensus	
+challenge_long	ambiguous_b	5	5	5	AMBIGUOUS	moderate	complete_product_consensus	

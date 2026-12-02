@@ -4,10 +4,10 @@ FASTQ calling sizes each locus the way the assembly workflow does. For every
 panel locus it rebuilds one primer-to-primer product from the reads, then runs
 that product through the assembly caller: Sassy primer PCR, the MLVA_finder
 product-size formula and the same `--assembly-round-tolerance` rounding. A
-FASTQ count is therefore either the count an assembly of the same sample gives
-for that product, or blank. The one exception is paired short reads with no
-rebuildable product: a read-pair length model gives an `ESTIMATED` value
-([Illumina workflow](illumina.md#read-pair-length-model)).
+`PASS` count is therefore the count an assembly of the same sample gives for
+that product. Every other locus with reads still gets its most likely count,
+labelled by `status`, `call_confidence` and `estimation_method` (see the status
+table below and the [read-pair length model](illumina.md#read-pair-length-model)).
 
 FASTQ calling requires a completed `--database`.
 
@@ -72,10 +72,11 @@ size, the 100-repeat ceiling and rounding. Calls carry these statuses:
 
 | `calls.tsv` status | Meaning |
 | --- | --- |
-| `PASS` | Product rebuilt with at least `--min-depth` molecules; the count is in the fingerprint. |
-| `LOW_DEPTH` | Product sized, too few molecules. Count blank; `predicted_repeat_count` holds the value. |
-| `PRESENT_COUNT_UNKNOWN` | Reads at the locus but no product, or the product failed PCR. `evidence` says why. |
-| `ESTIMATED` | Paired short reads, no product: read-pair length model. Count filled only when its whole 95% interval is one allele; otherwise blank, with `predicted_repeat_count` and `repeat_interval_low`/`repeat_interval_high`. |
+| `PASS` | Product rebuilt with at least `--min-depth` molecules (`--short-min-informative-molecules` for Illumina) and sized by the assembly caller. |
+| `LOW_DEPTH` | Product rebuilt from fewer molecules. The count is reported; `call_confidence` is `low`. |
+| `OUT_OF_RANGE` | Product rebuilt but outside the panel's assembly PCR size bounds; sized directly from its primers. |
+| `AMBIGUOUS` | The locus shares primers and flanks with another, so its reads fit both equally; the product rebuilt from them is reported for each. |
+| `ESTIMATED` | No single product. The most likely count from the first source that gives one: a read spanning both flank landmarks, candidate paths through the locus graph scored against the reads (short reads), the read-pair length model (paired reads), a landmark chain or fragment range, then the reference-allele likelihood (or the measured tract lower bound). `estimation_method` names the source; `repeat_interval_low`/`repeat_interval_high` give the interval where one exists. |
 | `NOT_FOUND` | No reads at the locus. |
 
 `inference_method` names the product source (`complete_product_consensus`,
@@ -121,21 +122,44 @@ FASTQ call rate among assembly-counted loci and exact agreement.
 
 | Observed difference | What to check |
 | --- | --- |
-| Assembly has a count, FASTQ is blank | The `evidence` reason: too few molecules, no read containing a primer, or (short reads) a local-assembly failure. |
-| Both have counts and they differ | Should not occur for the same product. Compare `product_size_bp` and the product sequences; the assembly may have a different contig or a contig break. |
+| Both have counts and they differ, FASTQ `PASS` | Should not occur for the same product. Compare `product_size_bp` and the product sequences; the assembly may have a different contig or a contig break. |
+| Both have counts and they differ, FASTQ not `PASS` | An estimate. Check `estimation_method`, `call_confidence` and the interval; more depth or longer reads usually resolve it. |
 | FASTQ has a count, assembly has none | A contig break through the locus or missing primer sites in the assembly. |
 
 On the synthetic challenge fixture (`scripts/fastq_challenge_fixture.py`),
-compared with an assembly of the true products, FASTQ agrees at 8/15 loci for
-paired short reads and 11/15 for long reads, and never reports a different
-count. [Per-locus table](../reference/assembly-fastq-concordance.tsv). The
-remaining blanks are:
+every locus with reads gets a count. Compared with the true alleles, paired
+short reads are right at 11 of the 13 loci with reads and long reads at all 13.
+[Per-locus table](../reference/assembly-fastq-concordance.tsv). The misses:
 
-- short-read arrays about as long as a read, and 4%-error reads, which the
-  in-house local assembler cannot resolve;
-- coverage below `--min-depth`, or none;
-- two panel loci with identical primers and flanks.
+- `expansion` (40) and `long_array` (400) with paired reads. Both are longer
+  than a fragment and share their motif with eleven other panel loci, so the
+  pure-repeat pair count cannot be attributed to either one and is split
+  between them. Both are `ESTIMATED` with `low` confidence; the interval for
+  `expansion` contains the truth. The fixture also gives every locus the same
+  number of fragments regardless of length, which understates a long array's
+  pairs compared with a real genome.
+- Loci with no reads (`zero_coverage`, `absent`) are `NOT_FOUND`.
 
-Reads with the primers trimmed off cannot give a count, just as a contig
-without primer sites cannot. `tests/test_fastq_assembly_concordance.py` locks
-in the "never a different count" property.
+### Even-coverage simulation
+
+`scripts/realistic_fastq_benchmark.py` sequences whole simulated genomes at even
+40x coverage (16 loci: tracts shorter than a read, between a read and a
+fragment, and longer than a fragment; perfect and imperfect units). Truth is
+the assembly caller on the true genome; a metagenome is two strains at 70/30
+and is scored on the major strain's allele.
+
+| Case | Major allele exact | Notes |
+| --- | --- | --- |
+| Long reads, isolate | 16/16 | All `PASS`. |
+| Long reads, metagenome | 16/16 | All `PASS`; the minor strain is only listed in `secondary_alleles`. |
+| Short reads, isolate | 65/80 over five samples (74 within one unit) | All 51 high-confidence calls correct. |
+| Short reads, metagenome | 61/80 over five samples (76 within one unit) | All 52 high-confidence calls correct. The second strain's allele is reported at 19 of the 40 loci where it differs; one locus reports a wrong second allele. |
+
+Short-read misses are perfect repeats longer than a read, where only fragment
+length and depth can count the units. Imperfect arrays, including ones longer
+than a fragment, are resolved from read content. In a mixture, two strains that
+differ in such a perfect repeat cannot be separated (15 of the 21 missed second
+alleles); the rest are minor strains too thinly covered at 12x.
+
+`tests/test_fastq_assembly_concordance.py` locks in that a `PASS` count never
+differs from the assembly and that every locus with reads has a count.

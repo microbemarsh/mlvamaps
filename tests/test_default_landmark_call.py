@@ -32,10 +32,12 @@ def test_default_landmarks_reach_counts_and_fingerprint(tmp_path, paired):
     for name in ("chain", "substitution_chain", "hidden_duplicate"):
         assert landmarks[name]["calibrated_conditional_repeat_count"]
     assert landmarks["contradictory_partial"]["status"] == "conflicting_lower_bound"
-    # Any FASTQ count comes from a rebuilt product, so it is never a wrong value.
+    # Every locus with reads has a count; one from a rebuilt product is exact.
     for name, row in calls.items():
         assert row["repeat_count"] == fingerprint[name]
-        if row["repeat_count"] and truth.get(name) is not None:
-            assert float(row["repeat_count"]) == truth[name]
+        if truth.get(name) is not None:
+            assert row["repeat_count"] != ""
+            if row["status"] == "PASS":
+                assert float(row["repeat_count"]) == truth[name]
     timings = rows("fastq_performance.tsv", "metric")
     assert int(timings["landmark_fragments"]["value"]) == len((tmp_path / "r1.fq").read_text().splitlines()) // 4

@@ -1,4 +1,8 @@
-"""Landmark distances on the panel allele scale: a diagnostic table, never the call."""
+"""Landmark distances on the panel allele scale.
+
+A diagnostic table, and the fallback estimate for loci with no rebuilt product
+and no read-pair length estimate.
+"""
 from collections import defaultdict
 
 from .calling import assembly_equivalent_product_allele, repeat_unit_length
@@ -16,7 +20,7 @@ def call_landmarks(loci, contexts, minimum_molecules, *, read_end_spans=False, f
                                read_end_spans=read_end_spans, fragment_bounds=fragment_bounds)
 
 
-def write_landmark_distances(loci, contexts, accumulator, outdir, round_tolerance):
+def landmark_rows(loci, contexts, accumulator, round_tolerance):
     rows = accumulator.rows(round_tolerance=round_tolerance)
     by_locus = {locus.locus_id: locus for locus in loci}
     targets = {row["locus_id"] for row in rows if row["direct_tract_bp"] is not None
@@ -49,6 +53,12 @@ def write_landmark_distances(loci, contexts, accumulator, outdir, round_toleranc
                    calibrated_direct_repeat_count=allele if direct else "",
                    calibrated_conditional_repeat_count=allele if not direct else "",
                    calibrated_repeat_lower_bound=lower_units)
+    return rows
+
+
+def write_landmark_distances(loci, contexts, accumulator, outdir, round_tolerance, rows=None):
+    if rows is None:
+        rows = landmark_rows(loci, contexts, accumulator, round_tolerance)
     path = outdir / "landmark_distances.tsv"
     write_tsv(rows, path, list(rows[0]))
     return path

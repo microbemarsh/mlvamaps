@@ -74,6 +74,7 @@ SIMPLE_CALL_FIELDS = [
     "secondary_alleles",
     "allele_distribution",
     "status",
+    "call_confidence",
     "evidence",
 ] + ESTIMATION_FIELDS
 
@@ -88,6 +89,7 @@ REPEAT_COUNT_FIELDS = [
     "dominant_variant_fraction",
     "secondary_alleles",
     "status",
+    "call_confidence",
 ] + ESTIMATION_FIELDS
 
 ALLELE_DISTRIBUTION_FIELDS = [

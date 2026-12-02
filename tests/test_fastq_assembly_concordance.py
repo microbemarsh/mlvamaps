@@ -117,7 +117,10 @@ def test_fractional_product_and_primer_budget_across_workflows(tmp_path, layout,
                            (layout, ["-i", str(reads)] if layout == "long" else ["-i", "sr", "--fq1", str(reads)])):
         output = tmp_path / name
         assert main([*shared, *selector, "-o", str(output)]) == 0
-        assert _fingerprint(output / "mlva_fingerprint.tsv") == {"third": expected, "primer_only": ""}
+        # The primer mismatch blocks the product. The assembly leaves it blank;
+        # FASTQ reads still fit the 4-copy reference allele best.
+        assert _fingerprint(output / "mlva_fingerprint.tsv") == {
+            "third": expected, "primer_only": "" if name == "assembly" else "4"}
     with (output / "sequence_alleles.tsv").open() as handle:
         assert [(r["locus"], r["repeat_count"]) for r in csv.DictReader(handle, delimiter="\t")] == [("third", expected)]
 
@@ -299,6 +302,7 @@ def test_alignment_estimate_remains_diagnostic_across_exports(tmp_path, monkeypa
     monkeypatch.setattr("mlvamaps.short_read_evidence.measure_locus_product", unresolved)
     monkeypatch.setattr("mlvamaps.short_read_fragments.assemble_fragments",
                         lambda *args, **kwargs: ("", set(), "no_path"))
+    monkeypatch.setattr("mlvamaps.short_read_fragments.candidate_paths", lambda *args, **kwargs: ([], 0))
     monkeypatch.setattr("mlvamaps.long_read_evidence.measure_locus_product", unresolved)
     monkeypatch.setattr("mlvamaps.locus_assignment.assignments_from_pcr", lambda *args, **kwargs: [])
     # Exercise the estimate fallback only when reconstruction also fails.
@@ -320,21 +324,22 @@ def test_alignment_estimate_remains_diagnostic_across_exports(tmp_path, monkeypa
         with path.open() as handle:
             return list(csv.DictReader(handle, delimiter="\t"))
     calls = rows(paths["calls"])
-    # Without a rebuilt product there is no count and no reference-based guess.
-    assert calls[0]["repeat_count"] == "" and calls[0]["status"] == "PRESENT_COUNT_UNKNOWN"
-    assert calls[0]["predicted_repeat_count"] == ""
+    # Without a rebuilt product the count is a labelled low-confidence estimate.
+    assert calls[0]["repeat_count"] != "" and calls[0]["status"] == "ESTIMATED"
+    assert calls[0]["call_confidence"] == "low" and calls[0]["estimation_method"]
     assert calls[1]["repeat_count"] == "" and calls[1]["status"] == "NOT_FOUND"
-    assert rows(paths["repeat_counts"])[0]["repeat_count"] == ""
-    assert set(_fingerprint(paths["fingerprint"]).values()) == {""}
+    assert rows(paths["repeat_counts"])[0]["repeat_count"] == calls[0]["repeat_count"]
+    assert _fingerprint(paths["fingerprint"]) == {calls[0]["locus_id"]: calls[0]["repeat_count"],
+                                                  calls[1]["locus_id"]: ""}
     evidence = rows(tmp_path / "out" / "molecule_candidate_evidence.tsv")
     assert all(row["inferred_molecule_repeat"] == "" for row in evidence)
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"),
                     reason="minimap2 and sassy are needed for FASTQ/assembly concordance")
-@pytest.mark.parametrize("layout,minimum_agreement", [("paired", 8), ("long", 11)])
+@pytest.mark.parametrize("layout,minimum_agreement", [("paired", 12), ("long", 13)])
 def test_challenge_fastq_never_contradicts_the_assembly_of_the_same_sample(tmp_path, layout, minimum_agreement):
-    """A FASTQ count is either the assembly's count or blank, never a different value."""
+    """Every locus with reads has a count; a PASS count is always the assembly's."""
     import runpy
     from pathlib import Path
 
@@ -352,5 +357,8 @@ def test_challenge_fastq_never_contradicts_the_assembly_of_the_same_sample(tmp_p
                  "--sample-id", "sample", "--quiet"]) == 0
     fastq = _fingerprint(tmp_path / "sample" / "out" / "mlva_fingerprint.tsv")
     expected = _fingerprint(tmp_path / "asm" / "mlva_fingerprint.tsv")
-    assert all(fastq[locus] in ("", value) for locus, value in expected.items())
+    with (tmp_path / "sample" / "out" / "calls.tsv").open() as handle:
+        status = {row["locus_id"]: row["status"] for row in csv.DictReader(handle, delimiter="\t")}
+    assert all(fastq[locus] == value for locus, value in expected.items() if status[locus] == "PASS")
+    assert all(fastq[locus] != "" for locus, row in truth.items() if row["coverage"])
     assert sum(fastq[locus] == value for locus, value in expected.items()) >= minimum_agreement

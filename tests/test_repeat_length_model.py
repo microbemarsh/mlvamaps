@@ -12,13 +12,18 @@ from mlvamaps.sequence import revcomp
 from mlvamaps.short_read_fragments import RecruitedFragment
 
 
-def _library(copies, coverage, seed, known=8, mean=350, sd=35, read=150):
-    """Loci in random genomic context, sequenced as FR pairs from both strands."""
+def _library(copies, coverage, seed, known=8, mean=350, sd=35, read=150, shared_motif=False):
+    """Loci in random genomic context, sequenced as FR pairs from both strands.
+
+    ``shared_motif`` gives the last locus the first locus's motif.
+    """
     rng = random.Random(seed)
     dna = lambda n: "".join(rng.choices("ACGT", k=n))  # noqa: E731
     loci, contexts, pools, truth = [], [], {}, {}
     for index, count in enumerate([rng.randint(3, 12) for _ in range(known)] + copies):
         name, motif = f"L{index}", dna(6)
+        if shared_motif and index == known + len(copies) - 1:
+            motif = loci[0].repeat_motif
         forward, left, right, reverse = dna(20), dna(80), dna(80), dna(20)
         lf, rf = forward + left, right + reverse
         genome = dna(2500) + lf + motif * count + rf + dna(2500)
@@ -69,6 +74,16 @@ def test_without_pure_repeat_pairs_a_long_tract_is_only_a_lower_bound():
     assert estimate.high_bp is None and estimate.low_bp <= truth["L8"]
 
 
+def test_a_motif_shared_with_resolved_loci_still_bounds_a_long_tract():
+    loci, geometries, pools, counter, known, truth = _library([400], coverage=30, seed=7, shared_motif=True)
+    assert "L8" in counter.shared and counter.group_counts
+    estimates, _library_fit = estimate_repeat_lengths(geometries, pools, known, counter)
+    estimate = estimates["L8"]
+    # The resolved locus's short tract holds no pure-repeat pairs, so the pool is L8's.
+    assert estimate.high_bp is not None
+    assert abs(estimate.best_bp - truth["L8"]) <= 0.15 * truth["L8"], estimate
+
+
 def test_pure_repeat_pairs_need_both_reads_inside_the_tract():
     loci, geometries, _pools, _counter, _known, _truth = _library([3], coverage=1, seed=3, known=1)
     counter = RepeatPairCounter(geometries)
@@ -80,12 +95,12 @@ def test_pure_repeat_pairs_need_both_reads_inside_the_tract():
     assert counter.counts == {"L1": 1}
 
 
-@pytest.mark.parametrize("estimate,expected", [
-    (LengthEstimate(24, 24, 24), ("4", "4", "4", "4")),
-    (LengthEstimate(24, 18, 30), ("", "4", "3", "5")),
-    (LengthEstimate(60, 42, None), ("", "", "7", "")),
+@pytest.mark.parametrize("estimate,expected,confidence", [
+    (LengthEstimate(24, 24, 24), ("4", "4", "4", "4"), "moderate"),
+    (LengthEstimate(24, 18, 30), ("4", "4", "3", "5"), "low"),
+    (LengthEstimate(60, 42, None), ("10", "10", "7", ""), "low"),
 ])
-def test_estimates_fill_a_count_only_when_the_interval_is_one_allele(estimate, expected):
+def test_estimates_always_fill_the_most_likely_count(estimate, expected, confidence):
     loci, geometries, _pools, _counter, _known, _truth = _library([4], coverage=1, seed=5, known=0)
     call = {"locus": "L0", "status": "detected_unresolved"}
     estimate.support = {"spanning": 3}
@@ -93,3 +108,4 @@ def test_estimates_fill_a_count_only_when_the_interval_is_one_allele(estimate, e
     assert call["status"] == "estimated"
     assert tuple(str(call[field]) for field in (
         "repeat_count", "predicted_repeat_count", "repeat_interval_low", "repeat_interval_high")) == expected
+    assert call["confidence"] == confidence

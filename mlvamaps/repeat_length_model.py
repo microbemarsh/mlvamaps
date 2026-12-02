@@ -167,10 +167,44 @@ class RepeatPairCounter:
         self.shared = {locus for loci in owners.values() if len(loci) > 1 for locus in loci}
         self.motifs = {locus_id: geometry.motif_kmers for locus_id, geometry in geometries.items()}
         self.counts = Counter()
+        # Loci joined by shared motif words pool their pairs; the pool is split
+        # after loci of known length take their expected share.
+        self.group_of = {}
+        for loci in owners.values():
+            merged = frozenset(loci).union(*(self.group_of.get(locus, ()) for locus in loci))
+            if len(merged) > 1:
+                for locus in merged:
+                    self.group_of[locus] = merged
+        self.group_counts = Counter()
+        # Pairs lying inside one locus's tract, kept for its candidate paths.
+        self.interior = defaultdict(dict)
+
+    def _keep_interior(self, pair, reads, limit=5000):
+        """Keep a pair whose reads are both mostly one locus's motif.
+
+        Looser than the count below, so imperfect units pass: three in ten
+        sampled words in each read must belong to a motif no other locus shares.
+        """
+        loci = None
+        for sequence in reads:
+            hits, sampled = Counter(), 0
+            for position in range(0, len(sequence) - REPEAT_K + 1, REPEAT_K):
+                sampled += 1
+                for locus_id in self.owners.get(sequence[position:position + REPEAT_K], ()):
+                    hits[locus_id] += 1
+            found = {locus_id for locus_id, count in hits.items()
+                     if 10 * count >= 3 * sampled and locus_id not in self.shared}
+            loci = found if loci is None else loci & found
+            if not loci:
+                return
+        for locus_id in loci:
+            if len(self.interior[locus_id]) < limit:
+                self.interior[locus_id][pair.molecule_id] = pair
 
     def add(self, pair):
         if pair.read2 is None:
             return
+        self._keep_interior(pair, (pair.read1.sequence.upper(), pair.read2.sequence.upper()))
         candidates = None
         for read in (pair.read1, pair.read2):
             for words in _end_words(read.sequence.upper()):
@@ -181,6 +215,11 @@ class RepeatPairCounter:
         for locus_id in candidates - self.shared:
             if all(inside_repeat(read.sequence.upper(), self.motifs[locus_id]) for read in (pair.read1, pair.read2)):
                 self.counts[locus_id] += 1
+        groups = {self.group_of[locus_id] for locus_id in candidates & self.shared}
+        for group in groups:
+            if any(all(inside_repeat(read.sequence.upper(), self.motifs[locus_id]) for read in (pair.read1, pair.read2))
+                   for locus_id in candidates & group):
+                self.group_counts[group] += 1
 
 
 def _orient(read, geometry):
@@ -391,13 +430,61 @@ def calibrate_fragment_length(known_terms, minimum_spanning=20):
     return best(np.arange(max(20, mu - 20), mu + 21, 2), np.arange(max(2, sigma - 20), sigma + 21, 2))
 
 
-def estimate_tract(terms, mu, sigma, repeat_pairs=None, anchored=0, windows=0, slack=2 * REPEAT_SLACK):
-    """Most likely tract length and its 95% interval on a 1 bp grid.
+def repeat_pair_positions(lengths, mu, sigma, slack):
+    """Expected fragment start positions with both reads inside a tract of each length."""
+    lengths = np.atleast_1d(np.asarray(lengths, dtype=float))
+    sizes = np.arange(max(1, int(mu - 5 * sigma)), int(mu + 5 * sigma) + 1)
+    weights = np.exp(-0.5 * ((sizes - mu) / sigma) ** 2)
+    weights /= weights.sum()
+    return (np.maximum(0, lengths[:, None] + slack - sizes[None, :] + 1) * weights).sum(axis=1)
+
+
+def tract_log_likelihood(terms, lengths, mu, sigma, repeat_pairs=None, anchored=0, windows=0,
+                         slack=2 * REPEAT_SLACK):
+    """Log likelihood of each tract length: fragment terms plus the pure-repeat pair count.
 
     ``repeat_pairs`` counts pairs with both reads inside the tract. ``anchored``
     flank-anchored reads over ``windows`` anchorable positions measure the
     fragment start rate; together they bound tracts longer than a fragment.
     """
+    rate = anchored / windows if anchored and windows else 0
+    lengths = np.atleast_1d(np.asarray(lengths, dtype=float))
+    score = log_likelihood(terms, lengths, mu, sigma)
+    if repeat_pairs is not None and rate:
+        # Pairs with both reads inside the tract: Poisson in the start positions
+        # available to them. 0.5 pairs of background tolerate stray copies.
+        positions = repeat_pair_positions(lengths, mu, sigma, slack) + 0.5 / rate
+        # Poisson count with a Gamma-distributed rate (from anchored reads):
+        # negative binomial, so a noisily measured coverage widens the interval.
+        score += repeat_pairs * np.log(positions) - (repeat_pairs + anchored) * np.log(windows + positions)
+    return score
+
+
+def depth_log_likelihood(lengths, rate, mu, sigma, slack=2 * REPEAT_SLACK, interior_scored=True, pooled_pairs=None):
+    """Depth evidence for candidate tract lengths, to add to per-fragment placement scores.
+
+    Fragments start at ``rate`` per base. Scoring every way a fragment fits a
+    candidate rewards longer tracts, so each base of tract is charged the
+    fragments it should have produced (the Poisson exposure term).
+    ``interior_scored`` says pairs lying wholly inside the tract were among the
+    scored fragments. When they could not be kept (a motif shared between
+    loci), their positions are not charged; ``pooled_pairs``, this locus's
+    share of the pooled count, is scored instead.
+    """
+    lengths = np.atleast_1d(np.asarray(lengths, dtype=float))
+    if not rate:
+        return np.zeros(len(lengths))
+    if interior_scored:
+        return -rate * lengths
+    positions = repeat_pair_positions(lengths, mu, sigma, slack)
+    score = -rate * (lengths - positions)
+    if pooled_pairs is not None:
+        score += pooled_pairs * np.log(positions + 0.5 / rate) - rate * positions
+    return score
+
+
+def estimate_tract(terms, mu, sigma, repeat_pairs=None, anchored=0, windows=0, slack=2 * REPEAT_SLACK):
+    """Most likely tract length and its 95% interval on a 1 bp grid."""
     rate = anchored / windows if anchored and windows else 0
     minimum = max([term[1] for term in terms if term[0] == "min"] + [0])
     maximum = int(max(400, minimum + mu + 4 * sigma, 3 * (mu + 4 * sigma)))
@@ -405,18 +492,7 @@ def estimate_tract(terms, mu, sigma, repeat_pairs=None, anchored=0, windows=0, s
         maximum = int(max(maximum, 3 * (repeat_pairs / rate + mu + 4 * sigma)))
     maximum = min(maximum, 30000)
     lengths = np.arange(0, maximum + 1)
-    score = log_likelihood(terms, lengths, mu, sigma)
-    if repeat_pairs is not None and rate:
-        # Pairs with both reads inside the tract: Poisson in the start positions
-        # available to them. 0.5 pairs of background tolerate stray copies.
-        sizes = np.arange(max(1, int(mu - 5 * sigma)), int(mu + 5 * sigma) + 1)
-        weights = np.exp(-0.5 * ((sizes - mu) / sigma) ** 2)
-        weights /= weights.sum()
-        positions = (np.maximum(0, lengths[:, None] + slack - sizes[None, :] + 1) * weights).sum(axis=1)
-        positions += 0.5 / rate
-        # Poisson count with a Gamma-distributed rate (from anchored reads):
-        # negative binomial, so a noisily measured coverage widens the interval.
-        score += repeat_pairs * np.log(positions) - (repeat_pairs + anchored) * np.log(windows + positions)
+    score = tract_log_likelihood(terms, lengths, mu, sigma, repeat_pairs, anchored, windows, slack)
     # 95% likelihood-ratio interval: unlike a posterior interval it does not
     # depend on how far a flat (unbounded) likelihood is allowed to extend.
     kept = lengths[score >= score.max() - 1.92]
@@ -424,12 +500,17 @@ def estimate_tract(terms, mu, sigma, repeat_pairs=None, anchored=0, windows=0, s
     return LengthEstimate(int(lengths[np.argmax(score)]), int(kept.min()), None if open_ended else int(kept.max()))
 
 
-def estimate_repeat_lengths(geometries, pools, known_lengths, repeat_counter=None):
+def estimate_repeat_lengths(geometries, pools, known_lengths, repeat_counter=None, scorers=None):
     """Estimate L for every geometry locus not in ``known_lengths``.
 
     ``pools`` maps locus IDs to recruited fragments; ``known_lengths`` maps
     called loci to their tract length, which calibrates the library.
     Returns ``(estimates, library)``; library is ``(mu, sigma)`` or None.
+    ``scorers``, when given, is filled with one function per estimated locus,
+    ``(tract lengths, one_genome=True) -> depth_log_likelihood`` for candidate
+    paths. With ``one_genome`` false it returns only the exposure charge, which
+    a mixture weighs by each strain's share. ``scorers[None]`` is the sample's
+    fragment start rate, for loci that were not estimated here.
     """
     per_locus, support, lengths, anchored = {}, {}, [], {}
     for locus_id, geometry in geometries.items():
@@ -458,14 +539,54 @@ def estimate_repeat_lengths(geometries, pools, known_lengths, repeat_counter=Non
     if library is None:
         return estimates, None
     mu, sigma = map(float, library)
-    for locus_id, terms in per_locus.items():
-        if locus_id in known_lengths or not terms:
+    total_anchored = sum(anchored.values())
+    rate = total_anchored / windows if total_anchored and windows else 0
+    if scorers is not None:
+        scorers[None] = rate
+
+    def slack(locus_id):
+        return geometries[locus_id].left_slack + geometries[locus_id].right_slack
+
+    def estimate(locus_id, pairs, note=""):
+        if scorers is not None:
+            kept = repeat_counter is not None and locus_id not in repeat_counter.shared
+            scorers[locus_id] = lambda lengths, one_genome=True: depth_log_likelihood(
+                lengths, rate, mu, sigma, slack(locus_id), kept, pairs if one_genome else None)
+        result = estimate_tract(per_locus[locus_id], mu, sigma, pairs, total_anchored, windows, slack(locus_id))
+        result.support = {**support[locus_id], "repeat_pairs": round(pairs) if pairs is not None else "",
+                          "pair_note": note}
+        estimates[locus_id] = result
+
+    unresolved = [locus_id for locus_id, terms in per_locus.items() if locus_id not in known_lengths and terms]
+    for locus_id in unresolved:
+        if repeat_counter is not None and locus_id not in repeat_counter.shared:
+            estimate(locus_id, repeat_counter.counts.get(locus_id, 0))
+        else:
+            estimate(locus_id, None)
+    if repeat_counter is None or not rate:
+        return estimates, (mu, sigma)
+    for group, count in repeat_counter.group_counts.items():
+        # Loci of known or bounded length take their expected share of the
+        # group's pairs; loci bounded only below split what remains equally.
+        open_loci = [locus_id for locus_id in unresolved if locus_id in group and estimates[locus_id].high_bp is None]
+        if not open_loci:
             continue
-        pairs = (None if repeat_counter is None or locus_id in repeat_counter.shared
-                 else repeat_counter.counts.get(locus_id, 0))
-        geometry = geometries[locus_id]
-        estimate = estimate_tract(terms, mu, sigma, pairs, sum(anchored.values()), windows,
-                                  geometry.left_slack + geometry.right_slack)
-        estimate.support = {**support[locus_id], "repeat_pairs": pairs if pairs is not None else ""}
-        estimates[locus_id] = estimate
+        expected = sum(rate * repeat_pair_positions(length, mu, sigma, slack(locus_id))[0]
+                       for locus_id, length in known_lengths.items() if locus_id in group and locus_id in geometries)
+        expected += sum(rate * repeat_pair_positions(estimates[locus_id].best_bp, mu, sigma, slack(locus_id))[0]
+                        for locus_id in unresolved if locus_id in group and locus_id not in open_loci)
+        share = max(0.0, count - expected) / len(open_loci)
+        note = (f" (motif shared by {len(group)} loci: {count} pooled pairs, {expected:.0f} expected from "
+                f"resolved loci" + (f", rest split equally over {len(open_loci)} unresolved loci)"
+                                    if len(open_loci) > 1 else ")"))
+        for locus_id in open_loci:
+            lower = estimates[locus_id].low_bp
+            estimate(locus_id, share, note)
+            if len(open_loci) > 1:
+                # The split is unknown: the interval runs from no pairs at all to
+                # every remaining pair at this locus.
+                upper = estimate_tract(per_locus[locus_id], mu, sigma, max(0.0, count - expected),
+                                       total_anchored, windows, slack(locus_id)).high_bp
+                estimates[locus_id].low_bp = min(lower, estimates[locus_id].low_bp)
+                estimates[locus_id].high_bp = None if upper is None else max(upper, estimates[locus_id].high_bp or 0)
     return estimates, (mu, sigma)

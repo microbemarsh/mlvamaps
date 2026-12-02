@@ -1,4 +1,4 @@
-"""Unresolved FASTQ calls retain diagnostic predictions and observed depth."""
+"""Low-depth FASTQ calls keep their count, prediction and observed depth in every export."""
 import csv
 import shutil
 
@@ -15,7 +15,7 @@ from test_fastq_assembly_concordance import _sample
 @pytest.mark.parametrize("technology", ["short", "long"])
 @pytest.mark.parametrize("mode", ["isolate", "metagenome"])
 @pytest.mark.parametrize("evidence", ["low_depth", "conflicting", "empty"])
-def test_rejected_counts_keep_predictions_and_observed_depth_in_every_export(tmp_path, technology, mode, evidence):
+def test_low_depth_counts_keep_predictions_and_observed_depth_in_every_export(tmp_path, technology, mode, evidence):
     records, panel, _assembly, _expected = _sample(tmp_path)
     loci = read_loci(panel)[:2]
     write_tsv([vars(locus) for locus in loci], panel, list(vars(loci[0])))
@@ -49,24 +49,21 @@ def test_rejected_counts_keep_predictions_and_observed_depth_in_every_export(tmp
     assert int(first["presence_support"]) == len(sequences)
     assert second["status"] == "not_found" and second["predicted_repeat_count"] == ""
     if evidence == "empty":
-        assert first["status"] == "not_found"
+        assert first["status"] == "not_found" and first["repeat_count"] == ""
     else:
-        # Too few molecules: the rebuilt product's count is kept as a prediction only.
-        assert first["status"] == "low_coverage" and first["call_rejection_reason"]
-        assert first["predicted_repeat_count"] == "5"
+        # Too few molecules: the rebuilt product's count is still reported,
+        # marked low depth and low confidence.
+        assert first["status"] == "low_coverage" and first["confidence"] == "low"
+        assert first["repeat_count"] == first["predicted_repeat_count"] == "5"
     for filename in ("calls.tsv", "locus_repeat_counts.tsv", "genotype_evidence.tsv",
                      "mlva_fingerprint_probabilistic.tsv", "myoga_loci.csv"):
         exported = rows(filename)
         assert len(exported) == len(loci)
         for row in exported:
             locus = row.get("locus") or row["locus_id"]
-            assert row["repeat_count"] == ""
+            assert row["repeat_count"] == common[locus]["repeat_count"]
             assert row["predicted_repeat_count"] == common[locus]["predicted_repeat_count"]
             if "read_depth" in row:
                 assert int(row["read_depth"]) == int(common[locus]["presence_support"])
     fingerprint = rows("mlva_fingerprint.tsv")[0]
-    assert all(fingerprint[name] == "" for name in common)
-    if mode == "isolate" and evidence == "low_depth":
-        with (output / "classification/mlva_profile_tree_status.tsv").open() as handle:
-            # A low-depth prediction never becomes a distance input.
-            assert next(csv.DictReader(handle, delimiter="\t"))["loci"] == ""
+    assert all(fingerprint[name] == common[name]["repeat_count"] for name in common)

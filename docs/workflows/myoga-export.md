@@ -52,8 +52,8 @@ Directories containing recognizable `mlvamaps` outputs but no
 `calls.tsv` are reported as `MISSING_CALLS_FILE`.
 
 A locus contributes to a repeat distance only when its final `repeat_count` is
-finite. Current FASTQ runs leave non-`PASS` counts blank, with the sized value in
-`predicted_repeat_count` and the reason in `call_rejection_reason`. Results from
+finite. Current FASTQ runs fill a count for every locus with reads; non-`PASS` counts
+are estimates labelled by `status` and `call_confidence`. Results from
 earlier versions are also filtered on their `prior_only` and `call_accepted`
 fields when present. `mlva_profiles.tsv` keeps eligible counts and blanks the
 rest; `mlva_calls_long.tsv` keeps the original input fields.

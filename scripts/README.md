@@ -62,6 +62,26 @@ calls.
 The original timing-only invocation remains available. The current per-locus
 challenge result is in [assembly-fastq-concordance.tsv](../docs/reference/assembly-fastq-concordance.tsv).
 
+## `realistic_fastq_benchmark.py`
+
+Simulates one genome per strain holding every panel locus between random
+spacers and sequences it at even coverage, for four cases: short or long reads,
+isolate or two-strain metagenome (70/30). The panel covers tracts shorter than
+a read, between a read and a fragment, and longer than a fragment, with perfect
+and imperfect units. Truth is the assembly caller on each true genome.
+
+```bash
+python scripts/realistic_fastq_benchmark.py --workdir /tmp/realistic --out results.tsv
+```
+
+The table has one row per case and locus: the major and minor strain's
+assembly count, the FASTQ count, status, confidence and method. For mixtures,
+`minor_found` says whether the second strain's allele is among the secondary
+alleles and `false_secondary` whether an allele of neither strain is. A
+per-case summary goes to stderr. `--seed` and `--coverage` vary the sample; `--cases`
+selects cases. Unlike `fastq_challenge_fixture.py`, a long array gets
+proportionally more reads, as in a real genome.
+
 ## `convert_geonome_metadata.py`
 
 Converts a Geonome metadata table, reference directory, or manifest into the

@@ -57,11 +57,13 @@ def recruitment_identity(row, context):
 
 def recruit_mapping_fragments(alignments, contexts, fragments=None, unmapped_mates=None,
                               *, minimum_identity=.9, minimum_margin=10, ambiguous_assignments=None,
-                              allow_multi_locus=False):
+                              allow_multi_locus=False, shared_pools=None):
     """Resolve locus identity across references, retaining each molecule once.
 
     Reference alleles within one locus remain competitors. Repeat-only matches
     cannot recruit, and conflicting anchored mates cannot create a chimeric pool.
+    Molecules tied between loci are left out of ``pools``; when ``shared_pools``
+    is given they are kept there under every locus they tie.
     """
     pools = {locus: dict(pool) for locus, pool in (fragments or {}).items()}
     context_by_id = {context.candidate_id: context for context in contexts}
@@ -118,13 +120,17 @@ def recruit_mapping_fragments(alignments, contexts, fragments=None, unmapped_mat
         if ambiguous_assignments is not None and (ambiguous or (seed_locus and seed_locus != winner)):
             ambiguous_assignments[molecule] = tuple(sorted(set(ambiguous_assignments.get(molecule, ()))
                 | set(anchors) | ({seed_locus} if seed_locus else set())))
-        if seed_locus and (ambiguous or seed_locus != winner):
-            pools[seed_locus].pop(molecule, None)
-            continue
-        if ambiguous:
+        contested = ambiguous or (seed_locus and seed_locus != winner)
+        if seed_locus and contested:
+            seeded = pools[seed_locus].pop(molecule, None)
+            if shared_pools is not None and seeded is not None:
+                for locus in set(anchors) | {seed_locus}:
+                    shared_pools.setdefault(locus, {})[molecule] = seeded
             continue
         if seed_locus:
             continue  # Already have both original mates, including unmapped sequence.
+        if ambiguous and shared_pools is None:
+            continue
         for mate in (1, 2):
             recovered = (unmapped_mates or {}).get((molecule, mate))
             if mate not in reads and recovered is not None:
@@ -132,12 +138,13 @@ def recruit_mapping_fragments(alignments, contexts, fragments=None, unmapped_mat
         if not reads:
             continue
         ordered = [reads[mate] for mate in sorted(reads)]
-        support = anchors[winner].values()
-        pools.setdefault(winner, {})[molecule] = RecruitedFragment(
-            ReadPair(molecule, ordered[0], ordered[1] if len(ordered) > 1 else None),
-            any(item[1] for item in support), any(item[2] for item in support),
-            len(reads) > len(anchors[winner]), "mapping",
-        )
+        pair = ReadPair(molecule, ordered[0], ordered[1] if len(ordered) > 1 else None)
+        for locus in (sorted(anchors) if ambiguous else [winner]):
+            support = anchors[locus].values()
+            fragment = RecruitedFragment(pair, any(item[1] for item in support), any(item[2] for item in support),
+                                         len(reads) > len(anchors[locus]), "mapping")
+            # Tied molecules wait in shared_pools for loci nothing else resolves.
+            (shared_pools if ambiguous else pools).setdefault(locus, {})[molecule] = fragment
     return pools
 
 

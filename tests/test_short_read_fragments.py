@@ -426,7 +426,7 @@ def test_graph_coverage_counts_fragments_not_repeated_mates():
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native tools unavailable")
-def test_failed_assembly_leaves_an_explained_blank(tmp_path):
+def test_failed_assembly_still_reports_an_explained_estimate(tmp_path):
     from mlvamaps.short_reads import run_short_read_call
     locus, product = locus_and_product(24)
     fragments = recruited_tiling(locus, product)
@@ -438,11 +438,159 @@ def test_failed_assembly_leaves_an_explained_blank(tmp_path):
                                 threads=2, show_progress=False)
     with paths["calls"].open() as handle:
         call = next(csv.DictReader(handle, delimiter="\t"))
-    # No product: no count and no likelihood guess; the assembly failure is explained.
-    assert call["repeat_count"] == "" and call["status"] == "PRESENT_COUNT_UNKNOWN"
-    assert call["predicted_repeat_count"] == "" and "local assembly" in call["evidence"]
+    # No product and no fragment-length calibration: a labelled low-confidence
+    # estimate with its plausible range, never a blank.
+    assert call["repeat_count"] != "" and call["status"] == "ESTIMATED" and call["call_confidence"] == "low"
+    assert call["repeat_count_min"] != "" and call["estimation_method"] == "reference_allele_likelihood"
     with paths["fingerprint"].open() as handle:
-        assert next(csv.DictReader(handle, delimiter="\t"))["L"] == ""
+        assert next(csv.DictReader(handle, delimiter="\t"))["L"] == call["repeat_count"]
     with paths["sample_summary"].open() as handle:
         summary = next(csv.DictReader(handle, delimiter="\t"))
     assert summary["partial_loci"] == "1" and summary["complete_loci"] == "0"
+
+
+def test_candidate_paths_turn_a_repeat_cycle_into_scored_copy_numbers():
+    from mlvamaps.short_read_fragments import candidate_paths, path_log_likelihoods
+
+    # 24 x 12 bp = 288 bp of perfect repeat: longer than a read, so the graph cycles.
+    locus, product = locus_and_product(24)
+    fragments = recruited_tiling(locus, product)
+    contexts = generate_candidate_contexts([locus])
+    assert not assemble_fragments(fragments, contexts)[0]
+    paths, k = candidate_paths(fragments, contexts, max_length=len(product) + 60)
+    assert k and product in paths
+    # Read content cannot count turns of the cycle: candidates differ by whole units.
+    assert {(len(path) - len(product)) % 12 for path in paths} == {0} and len(paths) > 3
+    # Without fragment lengths the same reads leave the copy number open.
+    content = path_log_likelihoods(paths, fragments)
+    assert max(content) - content[paths.index(product)] < 1e-6
+
+
+def test_fragment_lengths_and_depth_pick_the_copy_number_of_a_cycle():
+    from mlvamaps.repeat_length_model import RepeatPairCounter, locus_geometries
+    from mlvamaps.short_read_fragments import candidate_paths, path_log_likelihoods
+
+    rng = random.Random(4)
+    dna = lambda n: "".join(rng.choices("ACGT", k=n))  # noqa: E731
+    motif, forward, left, right, reverse = dna(30), dna(20), dna(60), dna(60), dna(20)
+    locus = Locus("L", forward_primer=forward, reverse_primer=reverse, left_flank_sequence=left,
+                  right_flank_sequence=right, repeat_motif=motif, repeat_unit_length_bp=30, nominal_repeat_units=4)
+    product = forward + left + motif * 12 + right + revcomp(reverse)  # 360 bp of repeat, 100 bp reads
+    genome = dna(800) + product + dna(800)
+    contexts = generate_candidate_contexts([locus])
+    recruiter = FlankRecruiter(contexts)
+    interior = RepeatPairCounter(locus_geometries([locus], contexts))
+    rate = 0.3  # Fragments starting per base, either strand.
+    for index in range(int(rate * len(genome))):
+        size = max(100, int(rng.gauss(300, 25)))
+        start = rng.randrange(len(genome) - size)
+        fragment = genome[start:start + size]
+        if rng.random() < .5:
+            fragment = revcomp(fragment)
+        molecule = pair(f"f{index}", fragment[:100], revcomp(fragment[-100:]))
+        recruiter.add(molecule)
+        interior.add(molecule)
+    pool = dict(recruiter.fragments["L"])
+    # Pairs inside the tract touch no flank: without them a long tract has no middle.
+    kept = {name: molecule for name, molecule in interior.interior["L"].items() if name not in pool}
+    assert kept
+    pool.update({name: RecruitedFragment(molecule, False, False, False, "repeat_interior")
+                 for name, molecule in kept.items()})
+    paths, _k = candidate_paths(pool, contexts, max_length=len(product) + 400)
+    assert product in paths and len({len(path) for path in paths}) > 5
+    scores = path_log_likelihoods(paths, pool, (300.0, 25.0))
+    best = max(range(len(paths)), key=lambda index: scores[index] - rate * len(paths[index]))
+    assert paths[best] == product
+
+
+def test_path_likelihood_rejects_a_path_that_reads_contradict():
+    from mlvamaps.short_read_fragments import path_log_likelihoods
+
+    locus, product = locus_and_product(8, imperfect=True)
+    fragments = recruited_tiling(locus, product)
+    # One unit removed: every read crossing the deletion no longer fits.
+    shortened = product[:100] + product[112:]
+    scores = path_log_likelihoods([product, shortened], fragments, (190.0, 33.0))
+    assert scores[0] - scores[1] > 50
+
+
+@pytest.mark.skipif(not shutil.which("sassy"), reason="sassy is needed to size the chosen path")
+def test_candidate_posterior_sets_the_count_and_confidence():
+    from mlvamaps.allele_inference import apply_candidate_estimates
+
+    locus, product = locus_and_product(8)
+    locus = replace(locus, expected_product_size_bp=len(product) - 3 * 12)
+    shorter = product[:100] + product[112:]
+    call = {"locus": "L", "status": "detected_unresolved", "presence_support": 9}
+    apply_candidate_estimates([call], [locus], {"L": ([shorter, product], [-30.0, 0.0], 101, True)}, {}, {}, "s")
+    assert call["status"] == "estimated" and call["inference_method"] == "graph_path_likelihood"
+    assert str(call["repeat_count"]) == "8" and call["secondary_repeat"] == 7
+    assert call["best_probability"] > 0.99 and call["confidence"] == "high"
+
+
+def test_mixture_fit_separates_two_strains_but_not_near_ties():
+    import numpy as np
+    from mlvamaps.short_read_fragments import fit_mixture
+
+    # 70 fragments fit only path 0, 30 only path 1. Path 2 is a hybrid fitting 75
+    # of them: the best single path, but no pair with it explains every fragment.
+    scores = np.full((100, 3), -21.0)
+    scores[:70, 0] = scores[70:, 1] = 0.0
+    scores[:55, 2] = scores[80:, 2] = 0.0
+    components, shares, _fit, gains = fit_mixture(scores, np.zeros(3))
+    assert components == [0, 1] and abs(shares[0] - 0.7) < 0.02
+    assert gains[1] > 100
+    # One strain; a neighbouring copy number scores almost alike and must not look like a second.
+    alike = np.zeros((100, 2))
+    alike[:, 1] = np.random.default_rng(1).normal(-0.02, 0.05, 100)
+    assert fit_mixture(alike, np.zeros(2))[0] == [0]
+
+
+def test_two_strains_are_recovered_from_a_simulated_mixture():
+    import numpy as np
+    from mlvamaps.short_read_fragments import candidate_paths, fit_mixture, fragment_log_likelihoods
+
+    rng = random.Random(9)
+    dna = lambda n: "".join(rng.choices("ACGT", k=n))  # noqa: E731
+    locus, major = locus_and_product(20, imperfect=True)  # 240 bp tract of distinct units, 100 bp reads
+    minor = major[:150] + major[186:]  # The second strain lacks three units.
+    contexts = generate_candidate_contexts([locus])
+    recruiter = FlankRecruiter(contexts)
+    rate, left, right = 0.4, dna(800), dna(800)
+    for strain, product, share in (("a", major, 0.7), ("b", minor, 0.3)):
+        genome = left + product + right
+        for index in range(int(rate * share * len(genome))):
+            size = max(100, int(rng.gauss(300, 25)))
+            start = rng.randrange(len(genome) - size)
+            fragment = genome[start:start + size]
+            if rng.random() < .5:
+                fragment = revcomp(fragment)
+            recruiter.add(pair(f"{strain}{index}", fragment[:100], revcomp(fragment[-100:])))
+    pool = recruiter.fragments["L"]
+    paths, _k = candidate_paths(pool, contexts, max_length=len(major) + 200, minor_fraction=0.05, every_size=True)
+    assert major in paths and minor in paths
+    scores, stride = fragment_log_likelihoods(paths, pool, (300.0, 25.0))
+    components, shares, _fit, _gains = fit_mixture(scores, -rate * np.array([len(path) for path in paths]), stride)
+    assert [paths[index] for index in components] == [major, minor]
+    assert abs(shares[0] - 0.7) < 0.12
+
+
+@pytest.mark.skipif(not shutil.which("sassy"), reason="sassy is needed to size the chosen path")
+@pytest.mark.parametrize("status", ["detected_unresolved", "called"])
+def test_mixture_call_reports_the_major_allele_and_lists_the_second(status):
+    import numpy as np
+    from mlvamaps.allele_inference import apply_mixture_estimates
+
+    locus, product = locus_and_product(8)
+    locus = replace(locus, expected_product_size_bp=len(product) - 3 * 12)
+    shorter = product[:100] + product[112:]
+    scores = np.full((100, 2), -21.0)
+    scores[:70, 0] = scores[70:, 1] = 0.0
+    call = {"locus": "L", "status": status, "presence_support": 100, "repeat_count": 8 if status == "called" else ""}
+    apply_mixture_estimates([call], [locus], {"L": ([product, shorter], scores, 1, 101, np.zeros(2), True)}, "s")
+    # A product call keeps its status and count; an unresolved locus is estimated.
+    assert call["status"] == ("called" if status == "called" else "estimated")
+    assert str(call["repeat_count"]) == "8" and call["secondary_repeat"] == 7
+    assert call["mixture_status"] == "MIXED" and abs(call["secondary_fraction"] - 0.3) < 0.02
+    if status != "called":
+        assert call["confidence"] == "high" and call["inference_method"] == "graph_path_mixture"
