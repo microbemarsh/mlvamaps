@@ -165,18 +165,16 @@ def test_benchmark_passes_identical_explicit_library_settings_to_both_sources(tm
     monkeypatch.setattr(comparison.subprocess, "run", run)
     args = argparse.Namespace(outdir=str(tmp_path / "benchmark"), trials=2, baseline_source="old", source="new",
         reads1="R1.fastq", reads2="R2.fastq", threads=2, sample_id="s", panel="panel.tsv", database="db",
-        assembly=None, sample_mode="metagenome", assembly_round_tolerance=0., short_insert_mean=400., short_insert_sd=30.)
+        assembly=None, sample_mode="metagenome", assembly_round_tolerance=0.)
     result = comparison.benchmark(args)
     assert [command[command.index("--source") + 1] for command in commands] == ["old", "new", "new", "old"]
     for command in commands:
-        for option, expected in (("--sample-mode", "metagenome"), ("--assembly-round-tolerance", "0.0"),
-                                 ("--short-insert-mean", "400.0"), ("--short-insert-sd", "30.0")):
+        for option, expected in (("--sample-mode", "metagenome"), ("--assembly-round-tolerance", "0.0")):
             assert command[command.index(option) + 1] == expected
     assert result["parameters"]["sample_mode"] == "metagenome"
 
 
-@pytest.mark.parametrize("options", [["--short-insert-mean", "400"],
-    ["--short-insert-mean", "inf", "--short-insert-sd", "30"], ["--assembly-round-tolerance", "nan"]])
+@pytest.mark.parametrize("options", [["--assembly-round-tolerance", "nan"]])
 def test_benchmark_rejects_invalid_library_settings_before_running(tmp_path, options):
     import subprocess
     import sys

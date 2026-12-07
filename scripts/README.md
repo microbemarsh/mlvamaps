@@ -5,10 +5,12 @@ of the public `mlvamaps` command-line interface.
 
 ## `benchmark_fastq_inference.py`
 
-To measure the integrated landmark default at high locus depth, run
+To time landmark indexing at high locus depth, run
 `python scripts/benchmark_default_landmarks.py BENCH_DIR --baseline-source BASELINE_CHECKOUT --coverage 1000 --layouts paired --repetitions 3`.
 The benchmark alternates versions on identical input files and records
-accuracy, memory, elapsed time and fingerprint hashes. [Reference measurements](../docs/reference/default-landmark-runtime.json)
+accuracy, memory, elapsed time and fingerprint hashes. Its [reference measurements](../docs/reference/default-landmark-runtime.json)
+were taken when landmarks were the default FASTQ decision; they now only supply
+`ESTIMATED` counts for loci with no rebuilt product.
 
 Run clean and difficult short-read fixtures against the current checkout without
 a baseline or server data:
@@ -22,7 +24,7 @@ python scripts/benchmark_fastq_inference.py --challenge --layouts paired shotgun
 This writes `benchmark.json` in the work directory and copies that report to
 `--output` when supplied. Without `--workdir`, `--challenge` creates and prints a
 retained temporary directory's report path. Standalone retained runs also support
-ablations and candidate/cell limits. Plain timing runs without these options keep
+ablations and a candidate limit (`--max-candidates`). Plain timing runs without these options keep
 their original compact output. Challenge estimates remain in the accuracy
 denominator; executing the benchmark does not guarantee exact agreement.
 
@@ -33,7 +35,7 @@ python scripts/benchmark_fastq_inference.py \
   --baseline-source /path/to/baseline-checkout \
   --workdir /path/to/empty-comparison-directory \
   --repetitions 3 --copies 2 --challenge \
-  --ablations no_error_model no_motif_refinement no_partial_bounds
+  --ablations no_error_model no_motif_refinement
 ```
 
 Use the same Python environment with the development dependencies, minimap2,
@@ -44,10 +46,8 @@ arguments, outputs, BAMs, logs, measurements, truth comparisons, and every
 numeric/status disagreement in `comparison.json`. A failed worker makes the
 benchmark fail. Output hashes check repeatability across trials.
 
-Add `--ablations no_short_assembly` to compare the updated mapping-only workflow
-on the same files. This invokes `--short-no-assembly` and disables both local
-assembly and consensus reconstruction; pair-likelihood rescue requires isolate
-mode, the benchmark default.
+Add `--ablations no_short_assembly` to run the same files with
+`--short-no-assembly`, which disables short-read local assembly.
 
 The clean fixture exercises three layouts and 11 known alleles. With
 `--challenge`, `fastq_challenge_fixture.py` adds fixed-seed paired and long-read
@@ -58,11 +58,30 @@ only the short-read challenge; the simulated long-read challenge requires
 selecting `long`. `--copies` changes coverage by copying reads with
 new IDs; these are not independent sequencing-error replicates. All loci stay in
 the summaries. Stratified metrics and accuracy/call-rate curves retain missing
-calls; model-support thresholds are not calibrated probabilities.
+calls.
 
-The original timing-only invocation remains available. See the
-[validation report](../docs/workflows/fastq-evidence-validation.md) for measured
-results, limitations, profile reproduction, and the retained disagreements.
+The original timing-only invocation remains available. The current per-locus
+challenge result is in [assembly-fastq-concordance.tsv](../docs/reference/assembly-fastq-concordance.tsv).
+
+## `realistic_fastq_benchmark.py`
+
+Simulates one genome per strain holding every panel locus between random
+spacers and sequences it at even coverage, for four cases: short or long reads,
+isolate or two-strain metagenome (70/30). The panel covers tracts shorter than
+a read, between a read and a fragment, and longer than a fragment, with perfect
+and imperfect units. Truth is the assembly caller on each true genome.
+
+```bash
+python scripts/realistic_fastq_benchmark.py --workdir /tmp/realistic --out results.tsv
+```
+
+The table has one row per case and locus: the major and minor strain's
+assembly count, the FASTQ count, status, confidence and method. For mixtures,
+`minor_found` says whether the second strain's allele is among the secondary
+alleles and `false_secondary` whether an allele of neither strain is. A
+per-case summary goes to stderr. `--seed` and `--coverage` vary the sample; `--cases`
+selects cases. Unlike `fastq_challenge_fixture.py`, a long array gets
+proportionally more reads, as in a real genome.
 
 ## `convert_geonome_metadata.py`
 
@@ -101,27 +120,26 @@ remains an alias for `--reads`.
 The comparison also reports:
 
 - `sample_matching`: shared and unmatched sample IDs, without silently renaming samples;
-- `by_read_status` and `by_estimation_method`: agreement for `PASS`, `LOW_DEPTH`,
-  `ESTIMATED`, and other available statuses, and for each estimate method;
+- `by_read_status` and `by_estimation_method`: agreement for each recorded status
+  and each product source (`complete_product_consensus`, `local_assembly`,
+  `mapped_window_consensus`);
 - `per_sample`: sample-specific error and missingness summaries;
 - `mean_signed_error`: FASTQ minus assembly, distinguishing expansion from contraction bias;
 - `disagreements`: ranked numeric discrepancies and missing calls, with source
   paths, statuses, method, and supporting depth.
 
-When sibling diagnostic tables exist, the audit joins `genotype_evidence.tsv`,
-`short_read_diagnostics.tsv`, `query_locus_reconstruction.tsv`,
-`library_insert_distribution.tsv`, and `sample_summary.tsv` by sample/locus.
-Disagreements retain those rows and their source paths. `by_evidence_observation`
-groups results by recorded evidence, assembly failure reason, reconstruction
-status, and insert-calibration availability/reason. These are diagnostic
-observations, not proven causes of a discrepancy. Older results without those
-files remain comparable.
+When sibling diagnostic tables exist, the audit joins `genotype_evidence.tsv`
+and `sample_summary.tsv` by sample/locus (and, for results from earlier
+versions, their `short_read_diagnostics.tsv`, `query_locus_reconstruction.tsv`
+and `library_insert_distribution.tsv`). Disagreements retain those rows and
+their source paths. `by_evidence_observation` groups results by recorded
+evidence. These are diagnostic observations, not proven causes of a discrepancy.
 
 `matched_cohort` restricts the denominator to shared sample IDs and includes
 per-locus agreement, call yield, read-depth strata and whole-fingerprint
 outcomes. The depth strata use the recorded `read_depth` in `calls.tsv`, which
 can include molecules that establish only presence. Disagreement records carry
-the primary FASTQ withholding reason and diagnostic prediction. When assembly
+the FASTQ withholding reason and predicted count. When assembly
 amplicon records are available they also carry the selected contig, primer
 error round, same-round product sizes and any recorded ambiguous-base count.
 See the [paired validation and interpretation](../docs/workflows/fastq.md#assembly-and-fastq-concordance).
@@ -139,11 +157,10 @@ not guaranteed truth. This utility measures paired locus-call agreement; its
 Spearman statistic is not a distance-matrix Mantel test.
 
 For a FASTQ-versus-assembly concordance investigation, first inspect sample IDs,
-per-locus errors, coverage, and estimate frequency on matched samples with the
-same panel and rounding convention. A higher correlation after excluding
-estimates is not itself a calling-accuracy improvement: report how many calls
-were excluded. Inspect the existing `local_assembly_concordance.tsv` alongside
-discordant long-read calls to compare consensus sizing with per-read sizing.
+per-locus errors, coverage and FASTQ call rate on matched samples with the same
+panel and rounding convention. Report how many loci were blank as well as how
+many agreed. For a discordant locus, compare `product_size_bp` and the products
+in `query_loci.fasta` and `assembly_amplicons.fasta.gz`.
 
 For comparisons with cgMLST or Parsnp, keep sample order and sample membership
 identical across matrices. Evaluate repeat-only, within-locus SNP-only, and
@@ -181,8 +198,5 @@ parent and largest child, not their concurrent total. The utility also reports
 the fraction of updated loci attempting micro-assembly. Assembly calls are only
 read for comparison after inference. Run this on the server's matched dataset
 to assess real-data agreement and throughput.
-The benchmark passes the same explicit sample mode, rounding, and optional
-`--short-insert-mean`/`--short-insert-sd` to both versions and retains available
-`fastq_performance.tsv` stage timings. Supply independently calibrated insert
-settings together; the comparison script does not estimate them from assembly
-repeat counts.
+The benchmark passes the same explicit sample mode and rounding to both versions
+and retains available `fastq_performance.tsv` stage timings.

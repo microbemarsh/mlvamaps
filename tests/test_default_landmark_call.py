@@ -24,21 +24,20 @@ def test_default_landmarks_reach_counts_and_fingerprint(tmp_path, paired):
             return {row[key]: row for row in csv.DictReader(handle, delimiter="\t")}
 
     calls = rows("calls.tsv", "locus_id")
-    evidence = rows("genotype_evidence.tsv", "locus")
     landmarks = rows("landmark_distances.tsv", "locus_id")
     fingerprint, = rows("mlva_fingerprint.tsv", "sample_id").values()
+    # Landmarks are a diagnostic table; they never set or withhold a call.
     for name in ("direct", "substitution_span"):
-        assert calls[name]["estimate_source"] == "landmark_direct_span"
-        assert float(fingerprint[name]) == float(calls[name]["repeat_count"]) == truth[name]
-        assert evidence[name]["both_anchor_support"] == landmarks[name]["direct_molecules"]
+        assert float(landmarks[name]["calibrated_direct_repeat_count"]) == truth[name]
     for name in ("chain", "substitution_chain", "hidden_duplicate"):
-        assert fingerprint[name] == calls[name]["repeat_count"] == ""
-        assert calls[name]["genotype_status"] == "CONDITIONAL_CHAIN"
-        assert calls[name]["predicted_repeat_count"] == landmarks[name]["calibrated_conditional_repeat_count"]
-    assert calls["pure_gap"]["genotype_status"] == "LOWER_BOUND"
-    assert 0 < float(calls["pure_gap"]["landmark_repeat_lower_bound"]) <= truth["pure_gap"]
-    assert calls["contradictory_partial"]["landmark_status"] == "conflicting_lower_bound"
-    assert fingerprint["contradictory_partial"] == calls["contradictory_partial"]["repeat_count"] == ""
-    assert calls["contradictory_partial"]["call_accepted"] == "False"
+        assert landmarks[name]["calibrated_conditional_repeat_count"]
+    assert landmarks["contradictory_partial"]["status"] == "conflicting_lower_bound"
+    # Every locus with reads has a count; one from a rebuilt product is exact.
+    for name, row in calls.items():
+        assert row["repeat_count"] == fingerprint[name]
+        if truth.get(name) is not None:
+            assert row["repeat_count"] != ""
+            if row["status"] == "PASS":
+                assert float(row["repeat_count"]) == truth[name]
     timings = rows("fastq_performance.tsv", "metric")
     assert int(timings["landmark_fragments"]["value"]) == len((tmp_path / "r1.fq").read_text().splitlines()) // 4

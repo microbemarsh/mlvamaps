@@ -117,7 +117,10 @@ def test_fractional_product_and_primer_budget_across_workflows(tmp_path, layout,
                            (layout, ["-i", str(reads)] if layout == "long" else ["-i", "sr", "--fq1", str(reads)])):
         output = tmp_path / name
         assert main([*shared, *selector, "-o", str(output)]) == 0
-        assert _fingerprint(output / "mlva_fingerprint.tsv") == {"third": expected, "primer_only": ""}
+        # The primer mismatch blocks the product. The assembly leaves it blank;
+        # FASTQ reads still fit the 4-copy reference allele best.
+        assert _fingerprint(output / "mlva_fingerprint.tsv") == {
+            "third": expected, "primer_only": "" if name == "assembly" else "4"}
     with (output / "sequence_alleles.tsv").open() as handle:
         assert [(r["locus"], r["repeat_count"]) for r in csv.DictReader(handle, delimiter="\t")] == [("third", expected)]
 
@@ -151,8 +154,9 @@ def test_calibrated_flank_reads_preserve_assembly_distance_matrices(tmp_path, pa
     build_competitive_indexes(assets["fasta"], database / "competitive_mapping")
     (database / "manifest.json").write_text("{}")
     metadata = tmp_path / "metadata.tsv"
-    metadata.write_text("shared_identifier\tlatitude\tlongitude\nfull\t1\t2\nflanks\t1\t2\nexpanded\t1\t2\n")
-    for sample in ("full", "flanks", "expanded"):
+    metadata.write_text("shared_identifier\tlatitude\tlongitude\nfull\t1\t2\nexpanded\t1\t2\n")
+    # Reads must contain the primers, exactly as an assembly contig must.
+    for sample in ("full", "expanded"):
         sample_records = []
         for locus, (_name, product) in zip(loci, records):
             if sample == "expanded":
@@ -168,19 +172,14 @@ def test_calibrated_flank_reads_preserve_assembly_distance_matrices(tmp_path, pa
         reads = tmp_path / f"{sample}.fastq"
         fragments = []
         for locus, product in sample_records:
-            sequence = product[20:-20] if sample == "flanks" else product
             for molecule in range(4):
-                fragments.append(f"@{locus}_{molecule}\n{sequence}\n+\n{'I' * len(sequence)}\n")
+                fragments.append(f"@{locus}_{molecule}\n{product}\n+\n{'I' * len(product)}\n")
         reads.write_text("".join(fragments))
         output = tmp_path / "reads" / sample
         assert main(["call", "-i", "sr", "--fq1", str(reads), "-p", str(panel),
                      "--database", str(database), "--sample-id", sample, "--sample-mode", "isolate",
                      "-o", str(output), "-t", "2", "--quiet"]) == 0
         assert _fingerprint(output / "mlva_fingerprint.tsv") == sample_expected
-        if sample == "flanks":
-            assert not (output / "query_loci.fasta").read_text().strip()
-            with (output / "genotype_evidence.tsv").open() as handle:
-                assert all(row["genotype_status"] != "EXACT" for row in csv.DictReader(handle, delimiter="\t"))
     for workflow in ("assemblies", "reads"):
         export_myoga(tmp_path / workflow, metadata, tmp_path / f"{workflow}_export",
                      loci_path=panel, combined_markers=True)
@@ -229,8 +228,6 @@ def test_short_read_fingerprint_matches_assembly(tmp_path, layout, tolerance, mo
         pytest.fail("Reference classification must reuse the allele caller's observed alignments")
 
     monkeypatch.setattr("mlvamaps.mapping_classification.map_reads_to_candidates_bam", redundant_mapping)
-    if layout.startswith("long"):
-        monkeypatch.setattr("mlvamaps.recruitment.run_minimap2_command", redundant_mapping)
     if layout == "long_unmapped":
         def unmapped(reference, reads1, reads2, contexts, bam, *args, **kwargs):
             import pysam
@@ -305,6 +302,7 @@ def test_alignment_estimate_remains_diagnostic_across_exports(tmp_path, monkeypa
     monkeypatch.setattr("mlvamaps.short_read_evidence.measure_locus_product", unresolved)
     monkeypatch.setattr("mlvamaps.short_read_fragments.assemble_fragments",
                         lambda *args, **kwargs: ("", set(), "no_path"))
+    monkeypatch.setattr("mlvamaps.short_read_fragments.candidate_paths", lambda *args, **kwargs: ([], 0))
     monkeypatch.setattr("mlvamaps.long_read_evidence.measure_locus_product", unresolved)
     monkeypatch.setattr("mlvamaps.locus_assignment.assignments_from_pcr", lambda *args, **kwargs: [])
     # Exercise the estimate fallback only when reconstruction also fails.
@@ -326,18 +324,41 @@ def test_alignment_estimate_remains_diagnostic_across_exports(tmp_path, monkeypa
         with path.open() as handle:
             return list(csv.DictReader(handle, delimiter="\t"))
     calls = rows(paths["calls"])
-    assert calls[0]["repeat_count"] == "" and calls[0]["status"] == "ESTIMATED"
-    assert calls[0]["predicted_repeat_count"] == "5" and calls[0]["call_accepted"] == "False"
-    assert calls[0]["estimation_method"] == "alignment_repeat_span"
-    assert calls[0]["estimate_support"] == "4"
-    assert calls[1]["repeat_count"] == "" and calls[1]["prior_only"] == "True"
-    assert calls[1]["predicted_repeat_count"] == "4"
-    assert float(calls[1]["data_evidence_confidence"]) == 0
-    assert rows(paths["repeat_counts"])[0]["repeat_count"] == ""
-    assert _fingerprint(paths["fingerprint"])[loci[0].locus_id] == ""
-    report = paths["report"].read_text()
-    assert "Withheld" in report and "Diagnostic prediction (not called)" in report
-    assert "repeat-region CIGAR indels" in report
-    assert loci[1].locus_id in report and "Unavailable" in report
+    # Without a rebuilt product the count is a labelled low-confidence estimate.
+    assert calls[0]["repeat_count"] != "" and calls[0]["status"] == "ESTIMATED"
+    assert calls[0]["call_confidence"] == "low" and calls[0]["estimation_method"]
+    assert calls[1]["repeat_count"] == "" and calls[1]["status"] == "NOT_FOUND"
+    assert rows(paths["repeat_counts"])[0]["repeat_count"] == calls[0]["repeat_count"]
+    assert _fingerprint(paths["fingerprint"]) == {calls[0]["locus_id"]: calls[0]["repeat_count"],
+                                                  calls[1]["locus_id"]: ""}
     evidence = rows(tmp_path / "out" / "molecule_candidate_evidence.tsv")
     assert all(row["inferred_molecule_repeat"] == "" for row in evidence)
+
+
+@pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"),
+                    reason="minimap2 and sassy are needed for FASTQ/assembly concordance")
+@pytest.mark.parametrize("layout,minimum_agreement", [("paired", 12), ("long", 13)])
+def test_challenge_fastq_never_contradicts_the_assembly_of_the_same_sample(tmp_path, layout, minimum_agreement):
+    """Every locus with reads has a count; a PASS count is always the assembly's."""
+    import runpy
+    from pathlib import Path
+
+    fixture = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/fastq_challenge_fixture.py"))
+    argv, _reads, truth = fixture["prepare_challenge"](tmp_path / "sample", layout)
+    assert main(argv) == 0
+    rng = random.Random(5)
+    assembly = tmp_path / "assembly.fasta"
+    # Stand-in for the shovill assembly: each dominant product inside genome context.
+    assembly.write_text("".join(
+        f">{name}\n{''.join(rng.choices('ACGT', k=300))}{row['products'][0]}{''.join(rng.choices('ACGT', k=300))}\n"
+        for name, row in truth.items() if row["repeat_count"] is not None))
+    panel = argv[argv.index("-p") + 1]
+    assert main(["call", "-i", str(assembly), "-p", panel, "-o", str(tmp_path / "asm"),
+                 "--sample-id", "sample", "--quiet"]) == 0
+    fastq = _fingerprint(tmp_path / "sample" / "out" / "mlva_fingerprint.tsv")
+    expected = _fingerprint(tmp_path / "asm" / "mlva_fingerprint.tsv")
+    with (tmp_path / "sample" / "out" / "calls.tsv").open() as handle:
+        status = {row["locus_id"]: row["status"] for row in csv.DictReader(handle, delimiter="\t")}
+    assert all(fastq[locus] == value for locus, value in expected.items() if status[locus] == "PASS")
+    assert all(fastq[locus] != "" for locus, row in truth.items() if row["coverage"])
+    assert sum(fastq[locus] == value for locus, value in expected.items()) >= minimum_agreement

@@ -5,10 +5,9 @@ import shutil
 
 import pytest
 
-from mlvamaps.alignment_evidence import CandidateAlignment, CandidateEvidence
-from mlvamaps.allele_inference import InferenceThresholds
+from mlvamaps.alignment_evidence import CandidateAlignment
 from mlvamaps.candidate_contexts import CandidateContext
-from mlvamaps.mapped_reconstruction import recruit_mapping_fragments, resolve_query_products
+from mlvamaps.mapped_reconstruction import recruit_mapping_fragments
 from mlvamaps.models import Locus
 
 
@@ -50,17 +49,6 @@ def test_competing_locus_windows_remain_ambiguous_without_erasing_an_independent
     assert ambiguous == {"m": ("A", "B")}
 
 
-def test_reconstruction_ambiguity_is_local_to_the_locus(monkeypatch):
-    calls = [{"locus": "C", "repeat_count": 5, "status": "called"}]
-    evidence = [CandidateEvidence("C", 5, str(i), direct_product_measurement=True,
-        measured_repeat_count=5, raw_repeat_count=5, metadata={"product_sequence": "ACGT"}) for i in range(3)]
-    evidence += [CandidateEvidence("A", None, str(i), quality_flags=("ambiguous_locus",)) for i in range(3)]
-    monkeypatch.setattr("mlvamaps.mapped_reconstruction.call_query_products", lambda queries, *args:
-        {"C": ({"status": "PASS", "repeat_count": 5, "repeat_count_raw": 5}, "ACGT")} if queries else {})
-    products, audit, _updated, _changed = resolve_query_products(
-        calls, evidence, [Locus("C")], [], "sample", InferenceThresholds(), .25)
-    assert products == {"C": ("ACGT", 5)}
-    assert audit[0]["reconstruction_molecules"] == 3
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native FASTQ tools required")
@@ -105,17 +93,6 @@ def test_genomic_long_reads_call_both_strands_like_the_matching_assembly(tmp_pat
         calls = {row["locus_id"]: row for row in csv.DictReader(handle, delimiter="\t")}
     assert {name: row["repeat_count"] for name, row in calls.items()} == {"A": "5", "B": "8"}
     assert all(row["read_depth"] == "4" for row in calls.values())
-    with (tmp_path / "fastq/locus_recruited_reads.tsv").open() as handle:
-        recruited = list(csv.DictReader(handle, delimiter="\t"))
-    assert {(row["read_id"], row["locus_id"]) for row in recruited} == {
-        (f"m{i}", locus) for i in range(4) for locus in ("A", "B")}
-    assert len(recruited) == 8
-    assert all(row["measured_read_allele"] == calls[row["locus_id"]]["repeat_count"] for row in recruited)
-    with (tmp_path / "fastq/read_locus_assignments.tsv").open() as handle:
-        assignments = list(csv.DictReader(handle, delimiter="\t"))
-    assert len(assignments) == 8
-    assert {(row["read_id"], row["assigned_locus"]) for row in assignments} == {
-        (f"m{i}", locus) for i in range(4) for locus in ("A", "B")}
     with (tmp_path / "fastq/molecule_candidate_evidence.tsv").open() as handle:
         rescued = {row["locus"] for row in csv.DictReader(handle, delimiter="\t")
                    if row["evidence_tier"] == "primer_recovery"}

@@ -1,6 +1,5 @@
-"""Unresolved FASTQ calls retain diagnostic predictions and observed depth."""
+"""Low-depth FASTQ calls keep their count, prediction and observed depth in every export."""
 import csv
-import math
 import shutil
 
 import pytest
@@ -16,7 +15,7 @@ from test_fastq_assembly_concordance import _sample
 @pytest.mark.parametrize("technology", ["short", "long"])
 @pytest.mark.parametrize("mode", ["isolate", "metagenome"])
 @pytest.mark.parametrize("evidence", ["low_depth", "conflicting", "empty"])
-def test_rejected_counts_keep_predictions_and_observed_depth_in_every_export(tmp_path, technology, mode, evidence):
+def test_low_depth_counts_keep_predictions_and_observed_depth_in_every_export(tmp_path, technology, mode, evidence):
     records, panel, _assembly, _expected = _sample(tmp_path)
     loci = read_loci(panel)[:2]
     write_tsv([vars(locus) for locus in loci], panel, list(vars(loci[0])))
@@ -46,50 +45,25 @@ def test_rejected_counts_keep_predictions_and_observed_depth_in_every_export(tmp
             return list(csv.DictReader(handle, delimiter="," if name.endswith(".csv") else "\t"))
 
     common = {row["locus"]: row for row in rows("common_locus_calls.tsv")}
-    assert set(common) == {locus.locus_id for locus in loci}
-    assert all(math.isfinite(float(row["predicted_repeat_count"])) and float(row["predicted_repeat_count"]) >= 0 for row in common.values())
-    assert all(row["repeat_count"] == "" and row["repeat_count_raw"] == ""
-               and row["call_accepted"] == "False" and row["call_rejection_reason"]
-               for row in common.values())
-    assert int(common[loci[0].locus_id]["presence_support"]) == len(sequences)
-    assert common[loci[1].locus_id]["prior_only"] == "True"
+    first, second = (common[locus.locus_id] for locus in loci)
+    assert int(first["presence_support"]) == len(sequences)
+    assert second["status"] == "not_found" and second["predicted_repeat_count"] == ""
+    if evidence == "empty":
+        assert first["status"] == "not_found" and first["repeat_count"] == ""
+    else:
+        # Too few molecules: the rebuilt product's count is still reported,
+        # marked low depth and low confidence.
+        assert first["status"] == "low_coverage" and first["confidence"] == "low"
+        assert first["repeat_count"] == first["predicted_repeat_count"] == "5"
     for filename in ("calls.tsv", "locus_repeat_counts.tsv", "genotype_evidence.tsv",
                      "mlva_fingerprint_probabilistic.tsv", "myoga_loci.csv"):
         exported = rows(filename)
         assert len(exported) == len(loci)
         for row in exported:
             locus = row.get("locus") or row["locus_id"]
-            assert row["repeat_count"] == ""
-            assert float(row["predicted_repeat_count"]) == float(common[locus]["predicted_repeat_count"])
-            assert row["predicted_repeat_count_raw"] == common[locus]["predicted_repeat_count_raw"]
-            assert row["call_accepted"] == "False" and row["call_rejection_reason"]
+            assert row["repeat_count"] == common[locus]["repeat_count"]
+            assert row["predicted_repeat_count"] == common[locus]["predicted_repeat_count"]
             if "read_depth" in row:
                 assert int(row["read_depth"]) == int(common[locus]["presence_support"])
     fingerprint = rows("mlva_fingerprint.tsv")[0]
-    assert all(fingerprint[name] == "" for name in common)
-    if technology == "long":
-        for row in rows("allele_calls.tsv"):
-            assert row["called_repeat_count"] == ""
-            assert float(row["predicted_repeat_count"]) == float(common[row["locus_id"]]["predicted_repeat_count"])
-            assert int(row["read_depth"]) == int(common[row["locus_id"]]["presence_support"])
-
-
-@pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native FASTQ tools required")
-@pytest.mark.parametrize("technology", ["short", "long"])
-@pytest.mark.parametrize("status", ["estimated", "ambiguous", "mixed"])
-def test_profile_tree_excludes_rejected_predictions_regardless_status(tmp_path, monkeypatch, technology, status):
-    from mlvamaps import unified_fastq
-    original = unified_fastq.run_unified_fastq_inference
-
-    def with_low_confidence_status(**kwargs):
-        result = original(**kwargs)
-        result[0][0]["status"] = status
-        return result
-
-    monkeypatch.setattr(unified_fastq, "run_unified_fastq_inference", with_low_confidence_status)
-    test_rejected_counts_keep_predictions_and_observed_depth_in_every_export(
-        tmp_path, technology, "isolate", "low_depth")
-    with (tmp_path / "output/classification/mlva_profile_tree_status.tsv").open() as handle:
-        tree_status = next(csv.DictReader(handle, delimiter="\t"))
-    # Neither the low-depth prediction nor the prior becomes a distance input.
-    assert tree_status["loci"] == ""
+    assert all(fingerprint[name] == common[name]["repeat_count"] for name in common)

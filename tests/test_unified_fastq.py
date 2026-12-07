@@ -1,15 +1,7 @@
-from __future__ import annotations
 
 from pathlib import Path
 
-from mlvamaps.alignment_evidence import CandidateEvidence
-from mlvamaps.allele_inference import InferenceThresholds, estimate_unresolved_calls, infer_alleles
-from mlvamaps.candidate_contexts import (
-    CandidateContext,
-    candidate_repeat_counts,
-    generate_candidate_contexts,
-    write_candidate_contexts,
-)
+from mlvamaps.candidate_contexts import candidate_repeat_counts, generate_candidate_contexts, write_candidate_contexts
 from mlvamaps.models import Locus
 from mlvamaps.minimap_mapping import build_competitive_indexes
 from mlvamaps.unified_fastq import taxonomic_query_sequences
@@ -24,13 +16,12 @@ def _locus() -> Locus:
     )
 
 
-def test_taxonomic_query_requires_a_reconstructed_product_matching_the_final_call():
+def test_taxonomic_query_exports_only_products_behind_accepted_calls():
     calls = [{"locus": "L1", "repeat_count": 3, "status": "called"}]
     assert taxonomic_query_sequences(calls, {}) == {}
-    assert taxonomic_query_sequences(calls, {"L1": ("ACGT", 3)}) == {"L1": "ACGT"}
-    assert taxonomic_query_sequences(calls, {"L1": ("ACGT", 4)}) == {}
-    calls[0]["status"] = "mixed"
-    assert taxonomic_query_sequences(calls, {"L1": ("ACGT", 3)}) == {}
+    assert taxonomic_query_sequences(calls, {"L1": "ACGT"}) == {"L1": "ACGT"}
+    calls[0]["status"] = "low_coverage"
+    assert taxonomic_query_sequences(calls, {"L1": "ACGT"}) == {}
 
 
 def test_candidate_generation_is_bounded_and_structured():
@@ -132,148 +123,18 @@ def test_short_and_long_indexes_use_distinct_parameters(tmp_path, monkeypatch):
     assert commands[1][1:5] == ["-k", "11", "-w", "5"]
 
 
-def test_shared_inference_low_coverage_direct_measurement_is_retained():
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    evidence = [
-        CandidateEvidence(
-            "L1", context.repeat_count, "m1", alignment_score=100,
-            alignment_identity=1.0, direct_product_measurement=True,
-            full_repeat_span=True, technology="hifi", measured_repeat_count=4,
-            candidate_id=context.candidate_id,
-        )
-        for context in contexts
-    ]
-    calls, molecule_calls = infer_alleles(
-        evidence, [locus], contexts, "sample", "hifi",
-        InferenceThresholds(minimum_molecules=3),
-    )
-    assert calls[0]["repeat_count"] == 4
-    assert calls[0]["status"] == "low_coverage"
-    assert calls[0]["direct_product_support"] == 1
-    assert molecule_calls[("L1", "m1")] == 4
 
 
-def test_generic_flank_mapping_detects_but_does_not_call():
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    context = contexts[0]
-    evidence = [CandidateEvidence(
-        "L1", context.repeat_count, "m1", alignment_score=40,
-        alignment_identity=1.0, technology="illumina",
-        candidate_id=context.candidate_id,
-    )]
-    calls, _ = infer_alleles(evidence, [locus], contexts, "sample", "illumina")
-    assert calls[0]["repeat_count"] == ""
-    assert calls[0]["status"] == "detected_unresolved"
 
 
-def test_observed_reference_cannot_supply_an_unmeasured_repeat_count():
-    from dataclasses import replace
-
-    locus = _locus()
-    context = generate_candidate_contexts([locus])[0]
-    row = CandidateEvidence(
-        "L1", context.repeat_count, "m1", alignment_score=100,
-        full_repeat_span=True, left_boundary_span=True, right_boundary_span=True,
-        candidate_id=context.candidate_id,
-    )
-    calls, molecules = infer_alleles(
-        [row], [locus], [context], "sample", "hifi", require_measurement=True,
-    )
-    assert calls[0]["status"] == "detected_unresolved"
-    assert calls[0]["repeat_count"] == ""
-    assert calls[0]["presence_support"] == 1
-    from mlvamaps.unified_fastq import common_calls_to_compatibility
-    exported = common_calls_to_compatibility(calls)[0]
-    assert exported["present"] == "yes"
-    assert exported["read_depth"] == 1
-    assert molecules == {}
-    calls, molecules = infer_alleles(
-        [replace(row, measured_repeat_count=9, direct_product_measurement=True)],
-        [locus], [context], "sample", "hifi", require_measurement=True,
-    )
-    assert calls[0]["repeat_count"] == 9
-    assert molecules == {("L1", "m1"): 9}
-    calls, molecules = infer_alleles(
-        [replace(row, measured_repeat_count=9)] * 20 + [replace(row, measured_repeat_count=8)],
-        [locus], [context], "sample", "hifi", require_measurement=True,
-    )
-    assert calls[0]["status"] == "detected_unresolved"
-    assert molecules == {}
 
 
-def test_estimates_project_spanning_indels_without_creating_measurements():
-    from dataclasses import replace
-
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    context = contexts[0]
-    spanning = CandidateEvidence(
-        "L1", context.repeat_count, "m1", alignment_score=80, alignment_identity=.98,
-        full_repeat_span=True, query_coverage=1, candidate_id=context.candidate_id,
-        metadata={"spanning_repeat_indel_delta": 7, "aligned_flank_bases": 21},
-    )
-    partial = replace(spanning, molecule_id="m2", full_repeat_span=False,
-                      alignment_score=200, metadata={"aligned_flank_bases": 21})
-    calls, molecules = infer_alleles([spanning, partial], [locus], contexts, "s", "hifi", require_measurement=True)
-    estimate_unresolved_calls(calls, [spanning, partial], contexts)
-    assert calls[0]["repeat_count"] == context.repeat_count + 7
-    assert calls[0]["status"] == "estimated" and calls[0]["confidence"] == "low"
-    assert calls[0]["estimation_method"] == "alignment_repeat_span"
-    assert calls[0]["estimate_support"] == 1
-    assert calls[0]["molecule_support"] == 0 and molecules == {}
 
 
-def test_reference_estimates_use_alignment_support_without_reference_copy_votes():
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    rows = [CandidateEvidence(
-        "L1", context.repeat_count, "m1", alignment_score=100 if index == 1 else 40,
-        alignment_identity=.99, query_coverage=1, candidate_id=context.candidate_id,
-        metadata={"aligned_flank_bases": 21},
-    ) for index, context in enumerate(contexts)]
-    missing = Locus("missing")
-    calls, molecules = infer_alleles(rows, [locus, missing], contexts, "s", "illumina", require_measurement=True)
-    duplicates = rows + [rows[0]] * 100
-    other, _ = infer_alleles(duplicates, [locus, missing], contexts, "s", "illumina", require_measurement=True)
-    estimate_unresolved_calls(calls, rows, contexts)
-    estimate_unresolved_calls(other, duplicates, contexts)
-    assert calls == other
-    assert calls[0]["repeat_count"] == contexts[1].repeat_count
-    assert calls[0]["best_candidate_repeat"] == contexts[1].repeat_count
-    assert calls[0]["estimation_method"] == "reference_conditioned"
-    assert calls[0]["estimate_support"] == 1
-    assert "outside the catalog" in calls[0]["estimation_reason"]
-    assert calls[1]["repeat_count"] == "" and calls[1]["status"] == "not_found"
-    assert molecules == {}
 
 
-def test_estimation_preserves_measured_zero_and_reports_conflicting_counts():
-    from dataclasses import replace
-
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    row = CandidateEvidence("L1", 0, "m1", measured_repeat_count=0, direct_product_measurement=True)
-    calls, molecules = infer_alleles([row], [locus], contexts, "s", "hifi", require_measurement=True)
-    before = dict(calls[0])
-    estimate_unresolved_calls(calls, [row], contexts)
-    assert calls[0] == before and calls[0]["repeat_count"] == 0
-    conflicting = [replace(row, measured_repeat_count=8)] * 20 + [replace(row, measured_repeat_count=9)]
-    calls, molecules = infer_alleles(conflicting, [locus], contexts, "s", "hifi", require_measurement=True)
-    estimate_unresolved_calls(calls, conflicting, contexts)
-    assert calls[0]["repeat_count"] == 8 and calls[0]["best_probability"] == .5
-    assert calls[0]["estimation_method"] == "conflicting_measurements"
-    assert calls[0]["estimate_support"] == 1 and molecules == {}
 
 
-def test_flank_recruitment_without_alignment_does_not_create_a_zero_estimate():
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    rows = [CandidateEvidence("L1", 0, "m1", evidence_tier="flank_recruitment")]
-    calls, _ = infer_alleles(rows, [locus], contexts, "s", "illumina", require_measurement=True)
-    estimate_unresolved_calls(calls, rows, contexts)
-    assert calls[0]["repeat_count"] == "" and calls[0]["status"] == "detected_unresolved"
 
 
 def test_primer_recovery_rejects_tied_loci_and_different_product_sizes():
@@ -316,40 +177,5 @@ def test_primer_rescue_keeps_disjoint_products_and_rejects_only_overlapping_comp
     assert len(rejected) == 2 and not rejected[0].passes_assignment_qc and rejected[1].passes_assignment_qc
 
 
-def test_duplicate_reference_contexts_do_not_multiply_state_support():
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    by_repeat = {context.repeat_count: context for context in contexts}
-    evidence = [
-        CandidateEvidence(
-            "L1", 3, "m1", alignment_score=100, alignment_identity=1.0,
-            full_repeat_span=True, technology="hifi", candidate_id=f"duplicate{i}",
-        ) for i in range(20)
-    ] + [CandidateEvidence(
-        "L1", 4, "m1", alignment_score=104, alignment_identity=1.0,
-        full_repeat_span=True, technology="hifi", candidate_id=by_repeat[4].candidate_id,
-    )]
-    calls, molecule_calls = infer_alleles(
-        evidence, [locus], contexts, "sample", "hifi",
-        InferenceThresholds(minimum_molecules=1, minimum_probability=0.5, minimum_margin=0),
-    )
-    assert molecule_calls[("L1", "m1")] == 4
-    assert calls[0]["best_candidate_repeat"] == 4
 
 
-def test_independent_molecule_mixture_requires_support():
-    locus = _locus()
-    contexts = generate_candidate_contexts([locus])
-    evidence = []
-    for repeat, count in ((3, 6), (5, 4)):
-        for index in range(count):
-            evidence.append(CandidateEvidence(
-                "L1", repeat, f"{repeat}-{index}", alignment_score=100,
-                alignment_identity=1.0, direct_product_measurement=True,
-                full_repeat_span=True, technology="hifi", measured_repeat_count=repeat,
-            ))
-    calls, _ = infer_alleles(evidence, [locus], contexts, "sample", "hifi")
-    assert calls[0]["status"] == "mixed"
-    assert calls[0]["dominant_repeat"] == 3
-    assert calls[0]["secondary_repeat"] == 5
-    assert calls[0]["dominant_fraction"] == 0.6

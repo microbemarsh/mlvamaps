@@ -1,11 +1,9 @@
 """Independent molecule identity, ambiguity and coordinate regressions."""
-from dataclasses import replace
 
 import pysam
 import pytest
 
-from mlvamaps.alignment_evidence import CandidateAlignment, CandidateEvidence, evidence_row
-from mlvamaps.allele_inference import infer_alleles, estimate_unresolved_calls
+from mlvamaps.alignment_evidence import CandidateAlignment
 from mlvamaps.calling import gaussian_allele_probabilities
 from mlvamaps.candidate_contexts import CandidateContext
 from mlvamaps.locus_measurement import reference_interval_to_query_interval, extract_reference_interval_from_original_read
@@ -32,29 +30,8 @@ def test_supplementary_and_secondary_restore_original_sequence_and_coordinates(t
     assert rows[0].query_sequence is rows[-1].query_sequence
 
 
-def test_cross_locus_ties_survive_as_ambiguity_without_an_estimated_count():
-    contexts = [CandidateContext(name, name, "A" * 80, 5, 4, 30, 50, "", "") for name in ("a", "b")]
-    row = CandidateAlignment("m", "m", None, "a", "a", 5, "ref", 80, 0, 1, 1, 1,
-                             0, 80, 0, 80, "80M", "", True, False, False, "A" * 80)
-    ambiguous = {}
-    assert recruit_mapping_fragments([row, replace(row, locus_id="b", candidate_id="b")],
-                                    contexts, ambiguous_assignments=ambiguous) == {}
-    assert ambiguous == {"m": ("a", "b")}
-    evidence = [CandidateEvidence(locus, None, "m", candidate_loci=("a", "b"),
-                                  quality_flags=("ambiguous_locus",)) for locus in ("a", "b")]
-    calls, molecules = infer_alleles(evidence, [Locus("a"), Locus("b")], contexts, "s", "ont", require_measurement=True)
-    estimate_unresolved_calls(calls, evidence, contexts)
-    assert not molecules
-    assert all(call["presence_support"] == 1 and call["repeat_count"] == "" for call in calls)
-    assert evidence_row("s", evidence[0])["candidate_loci"] == "a;b"
 
 
-def test_conflicting_duplicate_measurements_never_vote_by_reference_copies():
-    rows = [CandidateEvidence("L", 3, "m", measured_repeat_count=3, direct_product_measurement=True)] * 100
-    rows += [CandidateEvidence("L", 7, "m", measured_repeat_count=7, direct_product_measurement=True)]
-    for require_measurement in (False, True):
-        calls, molecules = infer_alleles(rows, [Locus("L")], [], "s", "hifi", require_measurement=require_measurement)
-        assert not molecules and calls[0]["repeat_count"] == ""
 
 
 def test_coordinate_projection_is_bounded_by_cigar_operations():

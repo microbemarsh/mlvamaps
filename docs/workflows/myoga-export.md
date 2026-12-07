@@ -13,11 +13,12 @@ shared eligible repeat count nor a shared recovered SNP sequence. These repeat v
 remain usable when retained sequences are unavailable. Supply the rich locus panel with `--loci` when retained amplicons
 must be masked because precomputed masked query sequences are unavailable. For
 current results, the exporter reads `classification/query_amplicons.fasta` for
-assemblies and reconstructed `query_loci.fasta` for FASTQ inputs; partial successful calls
+assemblies and `query_loci.fasta` (the product behind each `PASS` call) for FASTQ
+inputs; partial successful calls
 (`run_status=success_partial`) are valid export inputs and are not discarded.
 Historical `taxonomic_query_sequences.fasta` files may contain database reference
-proxies and are no longer accepted as sample SNP evidence. Rerun FASTQ calling to
-produce reconstructed queries; retained sample local assemblies remain usable.
+proxies and are no longer accepted as sample SNP evidence. Rerun FASTQ calling
+into a fresh directory to produce current queries.
 The export also writes an all-sample `alignment_likelihood_distance_matrix.tsv`
 from each sample's fitted reference-component profile. It uses Hellinger
 distance, so the matrix is symmetric even though raw alignment likelihoods are
@@ -51,13 +52,11 @@ Directories containing recognizable `mlvamaps` outputs but no
 `calls.tsv` are reported as `MISSING_CALLS_FILE`.
 
 A locus contributes to a repeat distance only when its final `repeat_count` is
-finite, `prior_only` is false and `call_accepted` is not explicitly false.
-New FASTQ runs leave rejected counts blank, retaining their candidates in
-`predicted_repeat_count` and their reasons in `call_rejection_reason`.
-`mlva_profiles.tsv` preserves eligible counts and blanks rejected or prior-only
-values; `mlva_calls_long.tsv` retains the original input fields, diagnostic
-predictions and evidence classes. Legacy results without acceptance
-fields retain their previous finite, non-prior-only comparison behavior.
+finite. Current FASTQ runs fill a count for every locus with reads; non-`PASS` counts
+are estimates labelled by `status` and `call_confidence`. Results from
+earlier versions are also filtered on their `prior_only` and `call_accepted`
+fields when present. `mlva_profiles.tsv` keeps eligible counts and blanks the
+rest; `mlva_calls_long.tsv` keeps the original input fields.
 Legacy/assembly missing calls remain empty and are never converted to zero.
 
 By default, the exporter retains any sample with at least one eligible VNTR
@@ -83,7 +82,7 @@ observations.
 ## Pairwise MLVA distances
 
 For samples `i` and `j`, `Cij` is the set of loci with finite accepted repeat counts
-and `prior_only` false in both samples. The exporter does not require `EXACT`;
+in both samples. The exporter does not require `EXACT`;
 consumers can apply stricter filters using `genotype_status`. The export reports both:
 
 ```text

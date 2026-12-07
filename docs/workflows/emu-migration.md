@@ -13,12 +13,11 @@ Parasail. `classification/query_amplicons.fasta` and
 `classification/assembly_reference_evidence.tsv` retain the query sequences,
 reported repeat counts, reference counts, mismatch counts, and extended CIGARs.
 Mismatch counts describe aligned differences; they are not a quality-filtered
-SNP call set. Read SNP outputs retain their existing coverage/quality filters.
+SNP call set.
 
-FASTQ allele inference retains competitive candidate mapping. Reference typing
-uses a separate alignment pass against observed reference amplicons. Synthetic
-candidate alleles and representative consensus sequences do not become
-reference-classification observations.
+FASTQ reference typing reuses the observed-reference alignments made for
+calling. Synthetic candidate alleles and rebuilt consensus products do not
+become reference-classification observations.
 
 ## Removed typing options
 

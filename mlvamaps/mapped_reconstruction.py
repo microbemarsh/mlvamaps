@@ -1,7 +1,6 @@
 """Recruit mapping-supported molecules and retain observed query products."""
 
 from collections import defaultdict
-from dataclasses import replace
 import re
 
 from .models import ReadPair, ReadRecord
@@ -58,11 +57,13 @@ def recruitment_identity(row, context):
 
 def recruit_mapping_fragments(alignments, contexts, fragments=None, unmapped_mates=None,
                               *, minimum_identity=.9, minimum_margin=10, ambiguous_assignments=None,
-                              allow_multi_locus=False):
+                              allow_multi_locus=False, shared_pools=None):
     """Resolve locus identity across references, retaining each molecule once.
 
     Reference alleles within one locus remain competitors. Repeat-only matches
     cannot recruit, and conflicting anchored mates cannot create a chimeric pool.
+    Molecules tied between loci are left out of ``pools``; when ``shared_pools``
+    is given they are kept there under every locus they tie.
     """
     pools = {locus: dict(pool) for locus, pool in (fragments or {}).items()}
     context_by_id = {context.candidate_id: context for context in contexts}
@@ -119,13 +120,17 @@ def recruit_mapping_fragments(alignments, contexts, fragments=None, unmapped_mat
         if ambiguous_assignments is not None and (ambiguous or (seed_locus and seed_locus != winner)):
             ambiguous_assignments[molecule] = tuple(sorted(set(ambiguous_assignments.get(molecule, ()))
                 | set(anchors) | ({seed_locus} if seed_locus else set())))
-        if seed_locus and (ambiguous or seed_locus != winner):
-            pools[seed_locus].pop(molecule, None)
-            continue
-        if ambiguous:
+        contested = ambiguous or (seed_locus and seed_locus != winner)
+        if seed_locus and contested:
+            seeded = pools[seed_locus].pop(molecule, None)
+            if shared_pools is not None and seeded is not None:
+                for locus in set(anchors) | {seed_locus}:
+                    shared_pools.setdefault(locus, {})[molecule] = seeded
             continue
         if seed_locus:
             continue  # Already have both original mates, including unmapped sequence.
+        if ambiguous and shared_pools is None:
+            continue
         for mate in (1, 2):
             recovered = (unmapped_mates or {}).get((molecule, mate))
             if mate not in reads and recovered is not None:
@@ -133,12 +138,13 @@ def recruit_mapping_fragments(alignments, contexts, fragments=None, unmapped_mat
         if not reads:
             continue
         ordered = [reads[mate] for mate in sorted(reads)]
-        support = anchors[winner].values()
-        pools.setdefault(winner, {})[molecule] = RecruitedFragment(
-            ReadPair(molecule, ordered[0], ordered[1] if len(ordered) > 1 else None),
-            any(item[1] for item in support), any(item[2] for item in support),
-            len(reads) > len(anchors[winner]), "mapping",
-        )
+        pair = ReadPair(molecule, ordered[0], ordered[1] if len(ordered) > 1 else None)
+        for locus in (sorted(anchors) if ambiguous else [winner]):
+            support = anchors[locus].values()
+            fragment = RecruitedFragment(pair, any(item[1] for item in support), any(item[2] for item in support),
+                                         len(reads) > len(anchors[locus]), "mapping")
+            # Tied molecules wait in shared_pools for loci nothing else resolves.
+            (shared_pools if ambiguous else pools).setdefault(locus, {})[molecule] = fragment
     return pools
 
 
@@ -163,170 +169,3 @@ def call_query_products(queries, sample_id, round_tolerance, max_primer_mismatch
     calls = legacy_assembly_call_rows(loci, products, sample_id, round_tolerance=round_tolerance)
     sequences = {product["product_id"]: product["sequence"] for product in products}
     return {call["locus_id"]: (call, sequences.get(call["evidence"], "")) for call in calls}
-
-
-def resolve_query_products(calls, evidence, loci, assembled, sample_id, thresholds, round_tolerance,
-                           max_primer_mismatches=2, *, sample_mode="metagenome", allow_consensus=True):
-    """Select supported sample products; recalibrate their original observations.
-
-    No reference bases are used. Partial-read products come from the covered
-    graph; complete products require agreement among independent molecules.
-    """
-    by_locus = defaultdict(lambda: defaultdict(set))
-    spanning = defaultdict(dict)
-    sizing = defaultdict(lambda: defaultdict(set))
-    ambiguous = {(row.locus_id, row.molecule_id) for row in evidence
-                 if {"ambiguous_locus", "conflicting_measurements"}.intersection(row.quality_flags)}
-    for row in evidence:
-        if (row.locus_id, row.molecule_id) in ambiguous:
-            continue
-        sequence = row.metadata.get("product_sequence")
-        if sequence and row.direct_product_measurement:
-            by_locus[row.locus_id][row.molecule_id].add(sequence)
-            spanning[row.locus_id].setdefault(row.molecule_id,
-                (sequence, row.metadata.get("product_quality") or "", row.measured_repeat_count))
-        if row.metadata.get("locus_sequence"):
-            spanning[row.locus_id][row.molecule_id] = (
-                row.metadata["locus_sequence"], row.metadata.get("locus_quality") or "",
-                row.measured_repeat_count,
-            )
-        if row.raw_repeat_count is not None:
-            sizing[row.locus_id][row.molecule_id].add((row.raw_repeat_count, row.repeat_sigma or .08))
-    call_by_locus = {row["locus"]: row for row in calls}
-    assembled = dict(assembled)
-    products, audit, replacements, pending = {}, [], {}, {}
-    for locus in loci:
-        call = call_by_locus[locus.locus_id]
-        molecules = by_locus[locus.locus_id]
-        # Inconsistent products from one molecule cannot choose a consensus
-        # sequence by reference/mate iteration order.
-        for molecule, sequences in molecules.items():
-            if len(sequences) > 1:
-                spanning[locus.locus_id].pop(molecule, None)
-        groups = defaultdict(set)
-        for molecule, sequences in molecules.items():
-            if len(sequences) == 1:
-                groups[next(iter(sequences))].add(molecule)
-        sequence, support, method = "", set(), ""
-        if groups:
-            best = sorted(groups, key=lambda item: (-len(groups[item]), item))[0]
-            if (len(groups[best]) >= thresholds.minimum_molecules
-                    and len(groups[best]) / len(molecules) >= thresholds.minimum_probability
-                    and sum(len(names) == len(groups[best]) for names in groups.values()) == 1):
-                sequence, support, method = best, groups[best], "complete_molecules"
-        observed = spanning[locus.locus_id]
-        if allow_consensus and not sequence and len(observed) >= thresholds.minimum_molecules and call["status"] != "mixed":
-            # Cluster measured alleles before correction. Unmeasurable reads
-            # may join only a narrow length mode; never pool distant products.
-            clusters = defaultdict(set)
-            for name, (segment, quality, allele) in observed.items():
-                clusters[allele if allele is not None else ("length", len(segment))].add(name)
-            ranked = sorted(clusters.values(), key=lambda names: (-len(names), sorted(names)))
-            support = ranked[0]
-            if sample_mode == "isolate" and not call.get("possible_secondary"):
-                center = call.get("repeat_count_raw", "")
-                if center not in ("", None):
-                    # Nearby uncertain sizing observations can straddle an
-                    # allele-rounding boundary. Correct their sample sequence
-                    # before PCR instead of requiring an identical rounded call.
-                    # ponytail: cap repair at half a unit; widening it needs
-                    # matched isolate data to separate errors from real modes.
-                    compatible = {name for name in observed
-                        if len({raw for raw, _sigma in sizing[locus.locus_id][name]}) == 1
-                        and all(abs(raw - float(center)) <= min(.5, 3 * sigma)
-                                for raw, sigma in sizing[locus.locus_id][name])}
-                    if len(compatible) > len(support):
-                        support = compatible
-            if (len(support) >= thresholds.minimum_molecules
-                    and len(support) / len(observed) >= thresholds.minimum_probability
-                    and (len(ranked) == 1 or len(support) > len(ranked[1]))):
-                from .local_assembly import sequence_consensus
-
-                # ponytail: bound POA to 100 independent reads. All original
-                # molecules remain in inference; deeper correction needs benchmarking.
-                selected = sorted(support, key=lambda name: (
-                    -sum(map(ord, observed[name][1])) / max(1, len(observed[name][1])), name))[:thresholds.maximum_refinement_reads]
-                maximum_length = max(len(observed[name][0]) for name in selected)
-                if (maximum_length <= thresholds.maximum_sequence_length
-                        and maximum_length * sum(len(observed[name][0]) for name in selected) <= thresholds.maximum_alignment_cells):
-                    sequence = sequence_consensus((observed[name][0] for name in selected), limits=thresholds)
-                    method = "mapped_flank_consensus"
-                else:
-                    method = "consensus_resource_limit"
-            else:
-                support = set()
-        if not sequence and locus.locus_id in assembled:
-            sequence, method = assembled[locus.locus_id], "mapped_local_assembly"
-        status = "NO_SUPPORTED_PRODUCT"
-        if call["status"] == "mixed":
-            sequence, status = "", "MIXED_LOCUS"
-        if sequence:
-            pending[locus.locus_id] = (locus, sequence, support)
-        audit.append(dict(sample_id=sample_id, locus_id=locus.locus_id, status=status,
-                          method=method, complete_molecules=len(molecules),
-                          supporting_complete_molecules=len(support & set(molecules)), repeat_count="",
-                          spanning_molecules=len(observed),
-                          reconstruction_molecules=len(support),
-                          reconstruction_fraction=len(support) / max(1, len(observed) if method == "mapped_flank_consensus" else len(molecules)),
-                          raw_repeat_count="", sequence_length=0))
-    pcr_results = call_query_products([(locus, sequence) for locus, sequence, support in pending.values()],
-                                      sample_id, round_tolerance, max_primer_mismatches)
-    for row in audit:
-        locus_id = row["locus_id"]
-        if locus_id not in pcr_results:
-            continue
-        pcr, product = pcr_results[locus_id]
-        row["status"] = "PCR_UNRESOLVED"
-        if pcr["status"] == "PASS" and product and set(product) <= set("ACGT"):
-            allele = pcr["repeat_count"]
-            products[locus_id] = (product, allele)
-            row.update(status="RECONSTRUCTED", repeat_count=allele,
-                       raw_repeat_count=pcr["repeat_count_raw"], sequence_length=len(product))
-            # Exact observed products can recalibrate their own measurements.
-            # A derived consensus is checked separately and creates no votes.
-            for molecule in pending[locus_id][2] if row["method"] == "complete_molecules" else ():
-                replacements[(locus_id, molecule)] = (allele, float(pcr["repeat_count_raw"]))
-    changed = False
-    updated = []
-    for row in evidence:
-        replacement = replacements.get((row.locus_id, row.molecule_id))
-        if replacement and row.measured_repeat_count is not None:
-            allele, raw = replacement
-            if row.measured_repeat_count != allele or row.raw_repeat_count != raw:
-                row = replace(row, measured_repeat_count=allele, raw_repeat_count=raw)
-                changed = True
-        updated.append(row)
-    return products, audit, updated, changed
-
-
-def apply_reconstructed_calls(calls, audit, thresholds):
-    """Use supported PCR products without turning consensus into extra reads."""
-    reconstructed = {row["locus_id"]: row for row in audit if row["status"] == "RECONSTRUCTED"}
-    for call in calls:
-        row = reconstructed.get(call["locus"])
-        if not row or call["status"] == "mixed" or call.get("possible_secondary") or call.get("computational_fallback"):
-            continue
-        if call.get("consensus_status") in {"resolved_ambiguity", "disagrees"}:
-            continue  # Preserve the molecule likelihood after consensus evaluation.
-        allele = row["repeat_count"]
-        if call["status"] in {"called", "low_coverage"} and call["repeat_count"] != allele:
-            call.update(status="ambiguous", confidence="unresolved",
-                        consensus_status="disagrees", estimation_method="",
-                        estimation_reason="Supported PCR product conflicts with molecule measurements.")
-            continue
-        if call["status"] == "called":
-            call["consensus_status"] = "agrees"
-            continue
-        if row["method"] != "mapped_flank_consensus":
-            continue
-        if row["reconstruction_molecules"] < thresholds.minimum_molecules:
-            continue
-        fraction = row["reconstruction_fraction"]
-        call.update(status="called", repeat_count=allele, repeat_count_raw=row["raw_repeat_count"],
-                    best_candidate_repeat=allele, confidence="moderate", consensus_status="agrees",
-                    inference_method="mapped_consensus_assembly_pcr", estimation_method="", estimation_reason="",
-                    probability_kind="reconstruction_support_fraction",
-                    molecule_support=max(call["molecule_support"], row["reconstruction_molecules"]),
-                    dominant_repeat=allele, dominant_fraction=fraction,
-                    candidate_distribution=f"{allele}:{fraction:.8f}",
-                    best_probability=fraction, second_best_probability=0.0, margin=0.0)

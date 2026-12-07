@@ -4,11 +4,10 @@ Run `mlvamaps call --help` for essential options, or `mlvamaps call --advanced`
 for the complete parser-generated reference. Advanced options remain usable
 without the `--advanced` flag.
 
-FASTQ inputs to `mlvamaps call` select landmark sizing automatically. The
-minimum direct span support follows `--min-depth` for long reads and
-`--short-min-informative-molecules` for Illumina, with a minimum of two
-distinct molecules for a landmark decision. The default in both workflows
-is three. [Landmark evidence and runtime](../workflows/landmark-distances.md)
+FASTQ inputs to `mlvamaps call` rebuild one product per locus and size it with
+the assembly caller. A count needs at least `--min-depth` (long reads) or
+`--short-min-informative-molecules` (Illumina) supporting molecules; both default
+to three. [FASTQ workflow](../workflows/fastq.md)
 
 ## Completed-results MYOGA export
 
@@ -92,17 +91,15 @@ model and [migration](../workflows/emu-migration.md) for removed options.
 | `--short-min-mean-quality` | `15` | Minimum mean Phred quality. |
 | `--short-trim-quality` | `0` | Conservative 3-prime trim threshold; zero disables trimming. |
 | `--short-min-pair-retention` | `0.5` | Fraction of a molecule's mates that must pass; a good mate may remain as an explicit orphan. |
-| `--short-min-informative-molecules` | `3` | Boundary-informative molecules required to avoid `LOW_DEPTH`. |
+| `--short-min-informative-molecules` | `3` | Molecules supporting the rebuilt product required to avoid `LOW_DEPTH`. |
 | `--manifest` | None | Failure-isolated batch TSV. |
 | `--sample-metadata` | None | CSV/TSV joined by sample ID. |
 | `--force` | Off | Rerun already-successful manifest samples. |
 | `--keep-intermediates` | Off | Retain compressed `candidate_mapping/candidate_alignments.bam`; normal candidate mapping does not write text SAM. |
-| `--short-min-mapq` | `0` | Locus-assignment aid only; allele competition retains low-MAPQ alternatives. |
-| `--short-min-spanning-pairs` | `2` | Opposite-flank pairs required as decisive geometry evidence. |
-| `--short-confidence-threshold` | `0.8` | Minimum normalized candidate score for a call. |
-| `--short-insert-mean BP` | Unset | Independently calibrated library fragment-length mean; requires `--short-insert-sd`. |
-| `--short-insert-sd BP` | Unset | Library fragment-length standard deviation. Enables labelled opposite-flank pair estimates when direct measurements are unavailable. |
-| `--short-fragment-bounds MIN_BP MAX_BP` | Unset | Intersects physical fragment-length limits for paired isolate reads with intact 5′ ends. Both limits must apply to every fragment. A replicated singleton can supply a diagnostic prediction. |
+| `--short-min-mapq` | `0` | Recorded in run metadata only; it does not filter alignments. |
+| `--short-min-spanning-pairs` | `2` | Recorded in run metadata only. |
+| `--short-no-assembly` | Off | Skip short-read local assembly; only reads or merged pairs spanning a whole product can be called. |
+| `--short-fragment-bounds MIN_BP MAX_BP` | Unset | Physical fragment-length limits for paired isolate reads with intact 5′ ends. Adds fragment-range intervals to `landmark_distances.tsv`; does not affect calls. |
 
 Separate mates are supported. Interleaved data are not guessed or accepted.
 Directory discovery is non-recursive, uses the shared prefix as `sample_id`,
@@ -129,82 +126,43 @@ summary under `taxon_screen/`.
 | `--min-qscore` | `15.0` |
 | `--sample-mode` | `metagenome` |
 | `--recruitment-preset` | None |
-| `--recruitment-min-identity` | `0.9` |
-| `--recruitment-min-aligned-bp` | `100` |
-| `--recruitment-min-locus-margin` | `10` |
 | `--recruitment-database` | None; falls back to `--database` |
 
-Accurate long-read input competitively maps retained reads to database or
-synthetic locus products, records presence independently from genotype, and
-uses primer pairing as a specificity fallback. `--recruitment-database` uses canonical
-products from a reference build without also requesting reference
-classification.
-
-## Variant mixture estimation
-
-| Option | Default | Purpose |
-| --- | --- | --- |
-| `--min-mixture-fraction` | `0.01` | Minimum EM-estimated fraction for a variant to affect mixed-locus status and appear separately in the main abundance plot. |
-| `--min-secondary-reads` | `2` | Reads required to promote an abundance-supported secondary from candidate to confirmed. |
-
-Lower estimates remain in `vntr_mixture_abundance.tsv` as `TRACE` evidence and
-are combined into one trace segment in the report.
-
-## Representative mapping and SNP evidence
-
-| Option | Default | Purpose |
-| --- | --- | --- |
-| `--minimap2-bin` | `minimap2` | Executable or path override. |
-| `--no-locus-mapping` | Off | Skip downstream dominant-representative mapping and SNP evidence; competitive locus recruitment still runs. |
-| `--min-mapping-quality` | `0` | Minimum accepted primary-alignment MAPQ. |
-| `--min-base-quality` | `20` | Minimum base quality used in depth and SNP evidence. |
-| `--min-snp-depth` | `3` | Minimum quality-filtered depth at a position. |
-| `--min-snp-alternate-reads` | `2` | Minimum reads supporting an alternate base. |
-| `--min-snp-frequency` | `0.2` | Minimum alternate allele fraction. |
+Long-read input maps retained reads to the observed locus products and uses
+whole-read primer search for reads without a complete mapped product.
+`--recruitment-preset` overrides the minimap2 preset chosen by
+`--read-technology`. `--recruitment-database` uses a reference build's products
+without also requesting reference classification.
 
 ## Allele calling
 
-Short and long reads share molecule-level inference. `EXACT` in the supplementary
-evidence table requires at least three independent agreeing complete products,
-sufficient depth, narrow measurement uncertainty, and no quality flags or
-derived consensus votes. Legacy `PASS` and model support are not calibrated
-correctness claims. Paired length estimates never qualify as `EXACT`.
-
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--min-depth` | `3` | Independent informative molecules required for an accepted long-read count. Lower support remains diagnostic. Illumina uses `--short-min-informative-molecules` (also default `3`). |
-| `--min-posterior` | `0.75` | Required top repeat-count probability for FASTQ and assembly calls. |
-| `--repeat-range-tolerance` | `1.0` | Number of repeats allowed beyond either expected locus bound before assigning `OUT_OF_RANGE`. |
-| `--max-confidence-depth` | `25` | Maximum effective dominant-cluster evidence used to sharpen FASTQ allele confidence. |
-| `--debug-disagreements` | Off | Write read-level mapping-versus-anchor-measurement evidence and a locus-level disagreement summary. |
-| `--fastq-max-candidates` | `2048` | Maximum allele states before returning resource-limited uncertainty. |
-| `--fastq-max-likelihood-cells` | `262144` | Maximum unique-observation × allele cells before allocation. |
-| `--fastq-max-refinement-reads` | `100` | Maximum reads used for expensive locus refinement or consensus. |
-| `--fastq-max-alignment-bases` | `10000` | Maximum sequence length for expensive refinement; direct measurements can exceed it. |
+| `--min-depth` | `3` | Molecules supporting the rebuilt product required for an accepted long-read count; fewer gives `LOW_DEPTH`. Illumina uses `--short-min-informative-molecules`. |
+| `--minimap2-bin` | `minimap2` | Executable or path override. |
+| `--fastq-max-candidates` | `2048` | Maximum repeat counts tried in long-read motif refinement. |
+| `--fastq-max-refinement-reads` | `100` | Maximum reads in a product consensus or refinement. |
+| `--fastq-max-alignment-bases` | `10000` | Maximum sequence length for consensus and refinement; direct measurements can exceed it. |
 
-All four resource options require positive integers. Internal defaults also cap
-refinement at 200 iterations and estimated alignment work at 2,000,000 cells.
-Limits preserve available evidence and report a fallback; they do not substitute
-a reference count. See [limits and validation](../workflows/fastq-evidence-validation.md).
+All resource options require positive integers. Estimated alignment work is
+also capped at 2,000,000 cells; a consensus over that limit is not built.
 
-Primer-spanning reads use the same product-size calibration and rounding as
-assembly products. Read-level probabilities quantify support around that fixed
-assembly-equivalent convention.
+The rebuilt FASTQ product uses the same Sassy PCR, product-size calibration,
+100-repeat ceiling and `--assembly-round-tolerance` rounding as assembly calls.
+`EXACT` in `genotype_evidence.tsv` means at least three independent agreeing
+complete products with no quality flags.
 
-The default `--sample-mode metagenome` flags meaningful secondary allele
-as `MULTIPLE_VARIANTS`; candidates below `--min-secondary-reads` remain visible
-without changing the signature. `--sample-mode isolate` uses a haploid primary
-model; well-separated supported modes can leave the count unresolved with
-`POSSIBLE_MIXTURE` evidence. In both modes a resolved dominant allele
-uses the assembly-equivalent convention, so it can be compared directly with
-a later cultured assembly while posterior probability and dominant fraction
-retain the original detection uncertainty.
+`--sample-mode` does not change FASTQ counting. It selects the reference
+classification model (single source or EM mixture) and, in `metagenome` mode,
+the automatic Deacon target screen. In both modes a locus with two alleles is
+called at its majority product, as an assembler would; the minority appears in
+`secondary_alleles` and `allele_distribution`.
 
 ## Assembly read support
 
 | Option | Default | Purpose |
 | --- | --- | --- |
-| `--assembly-round-tolerance FRACTION` | `0.25` | Integer tolerance for assembly and directly measured FASTQ alleles; `0` disables rounding, matching MLVA_finder `-r 0`. |
+| `--assembly-round-tolerance FRACTION` | `0.25` | Integer tolerance for assembly and FASTQ alleles; `0` disables rounding, matching MLVA_finder `-r 0`. |
 | `--reads FASTQ` | None | Map reads to extracted products with minimap2. |
 | `--bam BAM_OR_SAM` | None | Measure support from existing assembly alignments. |
 | `--alignments BAM_OR_SAM` | None | Alias for `--bam`. |

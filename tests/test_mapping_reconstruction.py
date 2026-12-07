@@ -3,10 +3,9 @@ import shutil
 
 import pytest
 
-from mlvamaps.alignment_evidence import CandidateAlignment, CandidateEvidence
-from mlvamaps.allele_inference import InferenceThresholds
+from mlvamaps.alignment_evidence import CandidateAlignment
 from mlvamaps.candidate_contexts import CandidateContext
-from mlvamaps.mapped_reconstruction import aligned_flanks, recruit_mapping_fragments, resolve_query_products
+from mlvamaps.mapped_reconstruction import aligned_flanks, recruit_mapping_fragments
 from mlvamaps.models import Locus, ReadRecord
 
 
@@ -122,39 +121,8 @@ def test_bam_parser_recovers_only_mates_of_mapped_targets(tmp_path):
     assert mates == {("m", 2): ReadRecord("m", "CCCC", "HHHH")}
 
 
-def test_query_reconstruction_requires_independent_sequence_support(monkeypatch):
-    from mlvamaps import mapped_reconstruction
-    calls = [{"locus": "L", "repeat_count": 5, "status": "called"}]
-    loci = [Locus("L")]
-    evidence = [CandidateEvidence("L", 5, "one", direct_product_measurement=True,
-                                 measured_repeat_count=5, metadata={"product_sequence": "ACGT"})] * 10
-    monkeypatch.setattr(mapped_reconstruction, "call_query_products", lambda queries, *args: {} if not queries else (_ for _ in ()).throw(AssertionError("unsupported PCR")))
-    products, audit, _, _ = resolve_query_products(calls, evidence, loci, [], "s", InferenceThresholds(), .25)
-    assert not products
-    assert audit[0]["complete_molecules"] == 1
-    # Readless reference candidates never become query products.
-    assert not resolve_query_products(calls, [], loci, [], "s", InferenceThresholds(), .25)[0]
 
 
-def test_query_reconstruction_uses_assembly_calibration_on_observed_sequence(monkeypatch):
-    from mlvamaps import mapped_reconstruction
-    sequence = "ACGTACGT"
-    calls = [{"locus": "L", "repeat_count": 5, "status": "called"}]
-    evidence = [CandidateEvidence("L", 5, str(i), direct_product_measurement=True,
-                                 measured_repeat_count=5, raw_repeat_count=5,
-                                 metadata={"product_sequence": sequence}) for i in range(4)]
-    def pcr(queries, sample, tolerance, max_primer_mismatches=2):
-        if not queries:
-            return {}
-        assert queries[0][1] == sequence
-        return {"L": ({"status": "PASS", "repeat_count": 6, "repeat_count_raw": "6"}, sequence)}
-    monkeypatch.setattr(mapped_reconstruction, "call_query_products", pcr)
-    products, audit, updated, changed = resolve_query_products(
-        calls, evidence, [Locus("L")], [], "s", InferenceThresholds(), .25)
-    assert products == {"L": (sequence, 6)}
-    assert changed and all(row.measured_repeat_count == 6 for row in updated)
-    calls[0]["status"] = "mixed"
-    assert not resolve_query_products(calls, evidence, [Locus("L")], [], "s", InferenceThresholds(), .25)[0]
 
 
 def test_guided_window_ignores_remote_pcr_decoy_and_preserves_orientation_and_insertions():
@@ -179,39 +147,6 @@ def test_guided_window_ignores_remote_pcr_decoy_and_preserves_orientation_and_in
     assert not mapped_locus_window(replace(row, cigar="10H140M"), ctx)[3]
 
 
-def test_guided_consensus_corrects_primers_before_pcr_without_creating_molecules():
-    from mlvamaps.long_read_evidence import extract_long_read_evidence
-    from mlvamaps.allele_inference import infer_alleles
-    from mlvamaps.mapped_reconstruction import apply_reconstructed_calls
-    locus, ctx, row = mapped_fixture()
-    reads = []
-    for i in range(10):
-        sequence = list(row.query_sequence)
-        for position in ((i + 5 * j) % 20 for j in range(4)):
-            sequence[position] = "ACGT"[("ACGT".index(sequence[position]) + 1) % 4]
-        reads.append(replace(row, molecule_id=f"read{i}", read_id=f"read{i}", query_sequence="".join(sequence)))
-    evidence = extract_long_read_evidence(reads, [ctx], [locus], "ont")
-    assert not any(item.direct_product_measurement for item in evidence)
-    thresholds = InferenceThresholds()
-    calls, molecules = infer_alleles(evidence, [locus], [ctx], "s", "ont", thresholds,
-                                    require_measurement=True, sample_mode="isolate")
-    products, audit, updated, changed = resolve_query_products(calls, evidence, [locus], [], "s", thresholds, .25)
-    assert products == {"L": (ctx.sequence, 5)}
-    assert audit[0]["method"] == "mapped_flank_consensus"
-    assert audit[0]["reconstruction_molecules"] == 10
-    assert audit[0]["supporting_complete_molecules"] == 0
-    assert not changed and updated == evidence
-    before = calls[0]["molecule_support"]
-    apply_reconstructed_calls(calls, audit, thresholds)
-    assert calls[0]["repeat_count"] == 5
-    assert calls[0]["molecule_support"] == before
-    assert len(molecules) == 10
-    calls[0].update(status="called", repeat_count=6)
-    apply_reconstructed_calls(calls, audit, thresholds)
-    assert calls[0]["status"] == "ambiguous" and calls[0]["repeat_count"] == 6
-    calls[0].update(status="mixed", repeat_count=6)
-    apply_reconstructed_calls(calls, audit, thresholds)
-    assert calls[0]["status"] == "mixed" and calls[0]["repeat_count"] == 6
 
 
 @pytest.mark.skipif(not shutil.which("minimap2") or not shutil.which("sassy"), reason="native tools unavailable")
@@ -235,9 +170,6 @@ def test_primer_error_reconstruction_reaches_public_calls(tmp_path, monkeypatch,
     database = tmp_path / "database"
     database.mkdir()
     (database / "L.fasta").write_text(f">reference\n{ctx.sequence}\n")
-    def duplicate_mapping(*args, **kwargs):
-        pytest.fail("Recruitment must reuse the first BAM")
-    monkeypatch.setattr("mlvamaps.recruitment.run_minimap2_command", duplicate_mapping)
     kwargs = dict(loci_path=str(panel), database_path=str(database), outdir=str(tmp_path / "out"),
                   sample_id="s", threads=2, show_progress=False, sample_mode="isolate")
     if technology == "long":
@@ -248,6 +180,4 @@ def test_primer_error_reconstruction_reaches_public_calls(tmp_path, monkeypatch,
         call = next(csv.DictReader(handle, delimiter="\t"))
     assert call["status"] == "PASS" and float(call["repeat_count"]) == 5
     assert dict(read_fasta(tmp_path / "out/query_loci.fasta")) == {"L": ctx.sequence}
-    with (tmp_path / "out/query_locus_reconstruction.tsv").open() as handle:
-        audit = next(csv.DictReader(handle, delimiter="\t"))
-    assert audit["method"] == "mapped_flank_consensus" and audit["exported"] == "yes"
+

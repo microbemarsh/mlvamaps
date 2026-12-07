@@ -8,111 +8,82 @@ The main outputs are an MLVA fingerprint, per-locus calls and evidence, and a
 self-contained HTML report. Reference databases add alignment-based reference support using nucleotide
 variation and VNTR repeat-length evidence.
 
-`mlvamaps call` uses landmark distances by default for FASTQ inputs. Replicated
-flank-to-flank spans give a count on the panel's allele scale when the observed
-references agree on the calibration. Reads ending inside the repeat can supply
-a lower bound. A chain through an interruption supplies a conditional prediction.
-Short reads that end inside a flank can also supply a direct count when unique
-junction words locate both ends of the repeat and the spanning sequences agree.
-Each FASTQ result includes `landmark_distances.tsv` for auditing the decision.
-[Method and benchmarks](docs/workflows/landmark-distances.md)
+`mlvamaps call` sizes FASTQ loci the same way it sizes assemblies. For each
+locus it rebuilds one primer-to-primer product from the reads, then runs it
+through the assembly caller: Sassy primer PCR, the MLVA_finder product-size
+formula and the same rounding. A FASTQ count is therefore the count an assembly
+of that product would give, or blank. Paired short reads with no rebuildable
+product instead get a read-pair length estimate, reported as `ESTIMATED`.
 
 ```mermaid
 flowchart TD
     CLI[mlvamaps call] --> Route{Input selector}
     Route -->|Paired or single short reads| QC[FASTQ quality filtering]
     Route -->|Long reads| QC
-    Route -->|Assembly FASTA| AS[Primer PCR and calibrated product sizing]
-    QC --> LM[Landmark spans, short-read junctions and partial-read bounds]
-    QC --> Map[Map to observed references and gather molecule evidence]
-    DB[Reference panel and observed locus sequences] --> LM
-    DB --> Map
-    LM --> Decide[Prefer calibrated direct spans and check for conflicts]
-    Map -->|Supported fallback| Decide
-    Decide -->|Accepted count| Calls[Calls and fingerprint]
-    Decide -->|Conditional sizes, bounds or conflicts| Audit[Per-locus evidence]
-    AS --> Calls
+    Route -->|Assembly FASTA| AS[Contig products]
+    QC --> Map[Map to observed references and measure molecules]
+    DB[Reference panel and observed locus sequences] --> Map
+    QC --> LM[Landmark index of flank words]
+    Map --> Rebuild[Rebuild one product per locus]
+    Rebuild -->|Product rebuilt| Size[Sassy PCR and MLVA_finder product sizing]
+    AS --> Size
+    Rebuild -->|No product| Est["Estimate: landmarks, graph paths, read-pair lengths, reference alleles"]
+    LM --> Est
+    Size --> Calls[Calls and fingerprint]
+    Est -->|ESTIMATED| Calls
     Map --> Typing[Reference classification]
     AS -->|With database| Typing
     Calls --> Report[Profile comparison and HTML report]
-    Audit --> Report
     Typing --> Report
 ```
 
-Assembly and FASTQ inputs retain their own evidence-recovery paths:
+Where the product comes from:
 
-- **Genome assemblies:** Sassy-backed, primer-directed in silico PCR recovers
-  candidate amplicons; the assembly caller applies MLVA_finder-compatible
-  product selection and size-to-repeat conversion.
-- **Illumina reads:** minimap2 maps molecules directly to observed database
-  loci. Competitive locus assignments recruit reads and recover mates from the
-  same BAM; flank seeds additionally retain paired, single-end and surviving
-  orphan reads. Panel primer/flank seeds also recruit loci missing from the
-  database sequences. Complete products supply a fast path; flank-only or uncertain
-  loci can use paired-read likelihoods or bounded local assembly. Use
-  `--short-no-assembly` for mapping and molecule likelihoods with no graph or
-  consensus reconstruction. Sample-derived complete products retain the shared
-  PCR selection and repeat-count calculation.
-- **Long-read or amplicon FASTQ:** competitive mapping locates each locus;
-  bounded flank refinement extracts sample sequence in the mapped orientation.
-  Supported products or SPOARS consensus pass through the assembly PCR caller.
-  Whole-read primer searches rescue unresolved reads. Recruitment and reference
-  typing reuse the same mapping.
+- **Genome assemblies:** Sassy-backed in silico PCR on the contigs, with
+  MLVA_finder-compatible product selection.
+- **Long-read or amplicon FASTQ:** reads containing both primers are complete
+  products; a SPOARS POA consensus of those at the modal allele is the product.
+  Whole-read primer search rescues reads that mapping misses, and a consensus of
+  mapped locus windows corrects primer-site read errors.
+- **Illumina reads:** reads or merged pairs spanning the whole product are used
+  directly; otherwise the locus's recruited fragments are locally assembled,
+  as shovill does genome-wide. `--short-no-assembly` skips the assembly.
 
-Both read workflows refine mapped locus windows and reuse assembly PCR calibration.
-A supported consensus conflicting with a confident molecule call is explicitly
-unresolved. Consensus retains original molecule identities and never fills gaps
-with reference bases.
+A count is accepted (`PASS`) when at least `--min-depth` molecules support the
+product (`--short-min-informative-molecules` for Illumina; default 3 for both).
+Fewer gives `LOW_DEPTH` with the count still reported. Every locus with reads
+gets a count: without a single rebuildable product it is `ESTIMATED` from
+landmark distances, candidate paths through the locus graph scored against the
+reads, the read-pair length model (paired reads) or the reference-allele
+likelihood, with `call_confidence`, `estimation_method` and an interval. A
+locus with two alleles is called at its majority allele; short-read metagenomes
+fit a mixture and list the other strains' alleles and shares as secondary.
+All counts enter fingerprints and repeat distances; filter on `status` or
+`call_confidence` to keep only `PASS`. Loci with no reads are `NOT_FOUND` and
+blank, never zero.
 
-FASTQ calls prioritize supported counts over completeness. `repeat_count` and
-`repeat_count_raw` are blank when a count is withheld; `predicted_repeat_count`
-and `predicted_repeat_count_raw` retain the diagnostic estimate. `call_accepted`
-and `call_rejection_reason` record the decision. The landmark decision requires
-replicated agreeing measurements. Fallback molecule and reconstruction calls
-use their depth, model-support and margin criteria.
-Low-depth, prior-only, partial/unbounded, conflicting and indirect estimates stay
-out of fingerprints and repeat distances. Presence and observed depth remain
-available. These thresholds are not calibrated accuracy guarantees; assembly
-behavior is unchanged.
+On a synthetic challenge set, long reads give the true count at all 13 loci
+with reads and paired short reads at 11; the two misses are low-confidence
+estimates for arrays longer than a fragment. On simulated whole genomes at
+even 40x coverage (`scripts/realistic_fastq_benchmark.py`, 16 loci), long reads
+match the assembly at 16/16 loci and paired short reads at 65 of 80 locus calls
+over five isolates and 61 of 80 (major strain) over five 70/30 two-strain
+metagenomes, with every high-confidence call correct; the misses are perfect
+repeats longer than a read.
+[Per-locus table](docs/reference/assembly-fastq-concordance.tsv) ·
+[FASTQ workflow](docs/workflows/fastq.md)
 
-FASTQ inference retains raw molecule lengths and measurement uncertainty until
-the final assembly-compatible rounding step. Isolate mode fits one allele;
-metagenome mode fits per-locus allele fractions with EM. Bounded measurement
-caches and weighted groups of identical observations avoid repeated work.
-Supported reconstructed products can resolve uncertain loci through assembly PCR;
-independently calibrated paired-fragment lengths remain explicitly labelled estimates. See
-[workflow.md](workflow.md) for the evidence rules and
-[FASTQ benchmarks](docs/workflows/fastq.md#raw-length-inference-runtime-check).
+See [how each workflow works](workflow.md) for diagrams, processing steps and
+evidence outputs for short reads, long reads and assemblies.
 
-See [how each workflow works](workflow.md) for source-traced diagrams, processing
-steps, and evidence outputs for short reads, long reads, and assemblies.
+Each FASTQ run also writes `genotype_evidence.tsv` (`EXACT`, `RECONSTRUCTED`,
+`LOW_COVERAGE`, `UNRESOLVED`, `AMBIGUOUS_LOCUS`), `sequence_alleles.tsv`, and
+`landmark_distances.tsv`, a table of physical tract lengths. It never overrides
+a rebuilt product, but can supply an `ESTIMATED` count for a locus with none.
+[Landmark method](docs/workflows/landmark-distances.md)
 
-FASTQ genotyping and reference typing share one competitive mapping to the
-actual observed database amplicons. Measured products, resolved repeat flanks,
-or supported local assemblies supply direct counts. If direct sizing is
-unresolved, flank-supported spanning alignment indels or calibrated paired
-lengths can supply diagnostic estimates. Partial reference matches and conflicting
-measurements retain predictions and uncertainty separately from accepted counts.
-The report lists every locus with its accepted count or withholding reason,
-diagnostic prediction, status, support, and uncertainty. Loci without usable
-sample sizing evidence can retain a labelled prior prediction, never a call.
-Novel measured alleles remain callable.
-The same alignments and molecule-level repeat measurements inform reference
-classification, preserving equivalent references and unresolved evidence.
-
-FASTQ runs also write `genotype_evidence.tsv` with explicit `EXACT`, `DIRECT_SPAN`, `CONDITIONAL_CHAIN`, `CONDITIONAL_FRAGMENT_RANGE`, `ESTIMATED`,
-`LOWER_BOUND`, `UNRESOLVED`, `AMBIGUOUS_LOCUS`, and `POSSIBLE_MIXTURE` statuses,
-plus independently supported observed products in `sequence_alleles.tsv`.
-Legacy `PASS` is not equivalent to `EXACT`. Scores and reported observation
-envelopes are uncalibrated. See the [implementation and validation report](docs/workflows/fastq-evidence-validation.md)
-for staged tests, same-input version comparisons, retained failures, resource
-limits, and remaining real-data validation requirements.
-
-FASTQ runs retain supported sample products in `query_loci.fasta`, with provenance
-and unresolved reasons in `query_locus_reconstruction.tsv`. Combined-marker export
-uses these observed sequences, never the closest database sequence as a substitute.
-Historical `taxonomic_query_sequences.fasta` files are ignored by that exporter;
-new runs also write the observed products under that compatibility filename.
+`query_loci.fasta` holds the product behind each `PASS` call; combined-marker
+export uses these observed sequences, never a database sequence as a substitute.
 
 Reference typing uses one Emu-inspired alignment-likelihood framework:
 Sassy-recovered assembly amplicons are aligned to observed reference loci with
@@ -122,7 +93,7 @@ both contribute. Assemblies use isolate support; mixed read samples use EM.
 This is an independent implementation; the Emu package is not required.
 
 Sassy-backed assembly PCR, MLVA_finder-compatible repeat counts and tables,
-recovered amplicons, and read SNP evidence remain available. Assembly runs with
+and recovered amplicons remain available. Assembly runs with
 a database also retain reference-relative mismatch counts, repeat differences,
 and alignment CIGARs in `classification/assembly_reference_evidence.tsv`.
 
@@ -202,21 +173,13 @@ mlvamaps call \
   --fq1 sample_R1.fastq.gz \
   --fq2 sample_R2.fastq.gz \
   --sample-id sample \
-  --sample-mode isolate --short-no-assembly \
+  --sample-mode isolate \
   -o results/sample \
   -t 8
 ```
 
-This mapping-only command combines direct read measurements with conditional
-paired-read likelihoods. In the historical mandatory-count benchmark, the
-unchanged difficult synthetic fixture's expansion improved from 17.5 to 40
-repeats, with count agreement improving from 9/14 to 10/14. That unbounded rescue
-is now retained as a diagnostic prediction with a blank accepted count;
-it supplies no reconstructed sequence or measured classification votes. Fragment
-calibration, competing loci, and unresolved alternatives are recorded in the
-diagnostic tables. See the [Illumina workflow](docs/workflows/illumina.md) for the
-assumptions and remaining cases. Omit `--short-no-assembly` to permit the existing
-local graph and consensus reconstruction paths.
+Omit `--fq2` for single-end reads. See the [Illumina workflow](docs/workflows/illumina.md)
+for recruitment, local assembly and its limits.
 
 For a directory containing exact `SAMPLE_1.fastq.gz` / `SAMPLE_2.fastq.gz`
 pairs:
@@ -242,12 +205,13 @@ Start with:
 | `calls.tsv` | Tidy per-locus calls and statuses. |
 | `locus_repeat_counts.tsv` | Compact individual-locus repeat counts. |
 
-FASTQ fingerprints and repeat distances use accepted counts; withheld values stay
-blank. Diagnostic predictions remain in the per-locus tables. See the
-[output reference](docs/reference/outputs.md) for evidence and diagnostic files.
-Re-run existing samples into a fresh output directory to apply this policy;
-successful short-read batch samples resume by default, so use `--force` when
-reusing their output directory. To compare the same samples across workflows,
+FASTQ fingerprints and repeat distances use every reported count, including
+`LOW_DEPTH` and `ESTIMATED` ones; only loci with no count stay blank. Filter on
+`status` or `call_confidence` to keep `PASS` counts only. See the
+[output reference](docs/reference/outputs.md) for evidence files. Re-run existing
+samples into a fresh output directory to use the current caller; successful
+short-read batch samples resume by default, so use `--force` when reusing their
+output directory. To compare the same samples across workflows,
 run the [matched-cohort audit](docs/workflows/fastq.md#assembly-and-fastq-concordance).
 It reports how often FASTQ returns a count, how often paired counts agree, and
 how many samples have complete matching fingerprints.

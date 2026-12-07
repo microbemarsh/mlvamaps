@@ -1,7 +1,7 @@
 from dataclasses import replace
 
-from mlvamaps.alignment_evidence import CandidateAlignment, CandidateEvidence
-from mlvamaps.allele_inference import InferenceThresholds, infer_alleles, estimate_unresolved_calls
+from mlvamaps.alignment_evidence import CandidateAlignment
+from mlvamaps.allele_inference import InferenceThresholds
 from mlvamaps.candidate_contexts import CandidateContext
 from mlvamaps.io import ReadSpool
 from mlvamaps.long_read_evidence import flank_error_model, refine_repeat_sequence
@@ -20,27 +20,8 @@ def test_spooled_qc_uses_one_stream_and_preserves_quality_and_random_access():
     assert spool.handle.closed
 
 
-def test_resource_limit_retains_a_labelled_bounded_estimate():
-    evidence = [CandidateEvidence("L", 4, f"m{i}", measured_repeat_count=4,
-                                  raw_repeat_count=4, repeat_sigma=100) for i in range(3)]
-    calls, molecules = infer_alleles(evidence, [Locus("L", repeat_unit_length_bp=4)], [], "s", "ont",
-                                   InferenceThresholds(maximum_candidates=20), require_measurement=True)
-    estimate_unresolved_calls(calls, evidence, [])
-    assert calls[0]["repeat_count"] == 4 and len(molecules) == 3
-    assert calls[0]["inference_method"] == "bounded_measurement_likelihood"
-    assert calls[0]["computational_fallback"] == "candidate_limit"
-    assert calls[0]["repeat_interval_high"] >= 304
 
 
-def test_isolate_bimodality_is_retained_without_calling_an_unobserved_middle():
-    evidence = [CandidateEvidence("L", 4, f"m{i}", measured_repeat_count=allele,
-                                  raw_repeat_count=allele, repeat_sigma=.1)
-                for i, allele in enumerate([3] * 12 + [9] * 8)]
-    calls, _ = infer_alleles(evidence, [Locus("L", repeat_unit_length_bp=4)], [], "s", "ont",
-                           require_measurement=True, sample_mode="isolate")
-    estimate_unresolved_calls(calls, evidence, [])
-    assert calls[0]["repeat_count"] == 3 and calls[0]["possible_secondary"]
-    assert calls[0]["secondary_repeat"] == 9
 
 
 def test_native_motif_refinement_is_bounded_and_reports_limits():
@@ -81,18 +62,6 @@ def test_rescued_products_share_ont_uncertainty_and_refinement_limits():
     assert limited["refinement_fallback"] == "refinement_read_limit"
 
 
-def test_legacy_consensus_and_variant_mixtures_also_obey_resource_limits():
-    from mlvamaps.local_assembly import sequence_consensus
-    from mlvamaps.mixture import estimate_variant_mixtures
-    limits = InferenceThresholds(maximum_alignment_cells=20)
-    assert sequence_consensus(["A" * 10000] * 3, limits) == "A" * 10000
-    assert sequence_consensus(["ACGT" * 20, "ACGA" * 20], limits) == ""
-    rows = [dict(sample_id="s", locus_id="L", variant_id=str(i), support_reads=4,
-                 repeat_count=i, representative_sequence=sequence)
-            for i, sequence in enumerate(("ACGT" * 20, "ACGA" * 20))]
-    mixtures = estimate_variant_mixtures(rows, limits=limits)
-    assert all(row["computational_fallback"] == "observed_counts_only" for row in mixtures)
-    assert all(row["meaningful"] == "no" for row in mixtures)
 
 
 def test_bounded_anchor_search_matches_searching_the_same_window():

@@ -41,7 +41,7 @@ def run_mapping_short_read_call(
     short_min_pair_retention: float, min_depth: int, threads: int,
     keep_intermediates: bool, sample_mode: str, minimap2_bin: str,
     short_min_mapping_quality: int,
-    short_min_spanning_pairs: int, short_confidence_threshold: float,
+    short_min_spanning_pairs: int,
     short_max_candidate_repeat_count: int, short_consider_secondary: bool,
     reference_metadata_path: str | None,
     taxon_min_loci: int | None,
@@ -52,13 +52,9 @@ def run_mapping_short_read_call(
     show_progress: bool = True,
     classification_repeat_scale: float = 1.0,
     assembly_round_tolerance: float = 0.25,
-    short_insert_mean: float | None = None,
-    short_insert_sd: float | None = None,
     short_fragment_bounds: tuple[int, int] | None = None,
     short_no_assembly: bool = False,
     inference_limits=None,
-    min_mixture_fraction: float = 0.2,
-    min_secondary_reads: int = 2,
     max_primer_mismatches: int = 2,
 ) -> dict[str, Path]:
     """Run competitive minimap2 mapping and emit established output views."""
@@ -93,18 +89,14 @@ def run_mapping_short_read_call(
     else:
         contexts = generate_candidate_contexts(loci, maximum=short_max_candidate_repeat_count)
     recruiter = FlankRecruiter(contexts, loci=loci)
+    from .repeat_length_model import RepeatPairCounter, locus_geometries
+    geometries = locus_geometries(loci, contexts) if reads2_path else {}
+    repeat_pairs = RepeatPairCounter(geometries) if geometries else None
     from .landmark_call import call_landmarks
     if short_fragment_bounds is not None and (not reads2_path or sample_mode != "isolate"):
         raise ValueError("Physical fragment bounds require paired reads and isolate sample mode")
     landmarks = call_landmarks(loci, contexts if database_path else [], min_depth, read_end_spans=True,
                                fragment_bounds=short_fragment_bounds)
-    from .fragment_calibration import OverlapFragmentCollector
-    from .short_read_pair_rescue import WeakPairCollector
-
-    pair_collector = WeakPairCollector(contexts) if reads2_path and sample_mode == "isolate" else None
-    overlap_collector = (OverlapFragmentCollector() if pair_collector is not None
-                         and short_insert_mean is None else None)
-
     if show_progress:
         print(f"[{sample_id}] Filtering and validating Illumina read pairs")
     with open_text(filtered1, "wt") as first_handle, open_text(filtered2, "wt") as second_handle, open_text(orphans, "wt") as orphan_handle:
@@ -120,10 +112,8 @@ def run_mapping_short_read_call(
             for pair in retained:
                 landmarks.add(pair.read1.sequence, pair.read2.sequence if pair.read2 else None)
                 recruiter.add(pair)
-                if pair_collector is not None:
-                    pair_collector.add(pair)
-                if overlap_collector is not None:
-                    overlap_collector.add(pair)
+                if repeat_pairs is not None:
+                    repeat_pairs.add(pair)
                 if pair.read2 is None:
                     target = orphan_handle if reads2_path else first_handle
                     quality = pair.read1.quality or "I" * len(pair.read1.sequence)
@@ -141,13 +131,6 @@ def run_mapping_short_read_call(
         if chunk:
             consume()
 
-    overlap_calibration, overlap_diagnostics = (overlap_collector.finish() if overlap_collector is not None
-        else (None, {"calibration_status": "not_requested", "source": "exact_overlap_component",
-                     "whole_library": False, "unobserved_tail_excluded": False}))
-    overlap_path = output / "overlap_fragment_calibration.tsv"
-    write_tsv([dict(sample=sample_id, **overlap_diagnostics)], overlap_path,
-              ["sample", *overlap_diagnostics])
-
     from .unified_fastq import common_calls_to_compatibility, run_unified_fastq_inference
 
     if show_progress:
@@ -164,7 +147,6 @@ def run_mapping_short_read_call(
         minimap2_bin=minimap2_bin,
         threads=thread_count,
         minimum_molecules=min_depth,
-        minimum_probability=short_confidence_threshold,
         maximum_candidate_repeat_count=short_max_candidate_repeat_count,
         keep_alignments=keep_intermediates,
         round_tolerance=assembly_round_tolerance,
@@ -172,19 +154,13 @@ def run_mapping_short_read_call(
         contexts=contexts,
         landmarks=landmarks,
         recruited_fragments=recruiter.fragments,
+        geometries=geometries, repeat_pairs=repeat_pairs, single_genome=sample_mode == "isolate",
         reads_unpaired=orphans if counters.get("orphan_reads", 0) else None,
         reference_alignments=reference_alignments,
-        sample_mode=sample_mode,
-        insert_mean=short_insert_mean, insert_sd=short_insert_sd,
         short_no_assembly=short_no_assembly,
-        pair_collector=pair_collector, overlap_calibration=overlap_calibration,
-        mixture_min_fraction=min_mixture_fraction, mixture_min_molecules=min_secondary_reads,
         inference_limits=inference_limits,
     )
     calls = common_calls_to_compatibility(common_calls)
-    if database_path:
-        for call in calls:
-            call["inference_method"] = call.get("estimation_method") or call["inference_method"]
     by_locus = {str(row["locus"]): row for row in common_calls}
     evidence_rows = []
     for locus in loci:
@@ -211,25 +187,26 @@ def run_mapping_short_read_call(
             "boundary_1_support": common["left_anchor_support"],
             "boundary_2_support": common["right_anchor_support"],
             "both_boundary_support": common["both_anchor_support"],
-            "repeat_count_min": "", "repeat_count_max": "",
-            "repeat_count_interval_reason": "",
+            "repeat_count_min": common.get("repeat_interval_low", ""),
+            "repeat_count_max": common.get("repeat_interval_high", ""),
+            "repeat_count_interval_reason": "95% likelihood interval" if common.get("repeat_interval_low", "") != "" else "",
             "short_read_warning": "" if common["status"] == "called" else call["evidence"],
             "recruited_read_pairs": common["presence_support"],
-            "failure_reason": "" if common["status"] in {"called", "low_coverage"} else call["evidence"],
-            "primary_allele_support": common.get("primary_molecule_support", common["molecule_support"]),
-            "secondary_allele_support": common.get("secondary_molecule_support", 0),
+            "failure_reason": "" if common["repeat_count"] != "" or common["status"] == "not_found" else call["evidence"],
+            "primary_allele_support": common["molecule_support"],
+            "secondary_allele_support": 0,
             "informative_allele_reads": common["full_span_support"],
             "uninformative_locus_reads": max(0, int(common["presence_support"]) - int(common["molecule_support"])),
             "estimated_primary_fraction": common["dominant_fraction"],
             "estimated_secondary_fraction": common["secondary_fraction"],
-            "mixture_status": "MIXED" if common["status"] == "mixed" else "SINGLE",
-            "evidence_sources": common.get("estimation_method") or "competitive_minimap2", "mapping_state": common["status"],
+            "mixture_status": common.get("mixture_status", "SINGLE"),
+            "evidence_sources": common["inference_method"], "mapping_state": common["status"],
             "supporting_fragments": common["molecule_support"], "proper_spanning_pairs": 0,
             "junction_read_count": common["junction_support"],
             "full_spanning_read_count": common["full_span_support"], "cigar_indel_read_count": 0,
             "mean_mapq": "", "median_mapq": "", "candidate_allele_scores": common["candidate_distribution"],
             "best_reference_contexts": "", "reference_context_taxa": "",
-            "reference_context_provenance": "", "mlva_method": "competitive minimap2 shared inference",
+            "reference_context_provenance": "", "mlva_method": "rebuilt product sized by the assembly caller",
             "query_sequence": "", "direct_product_support": common["direct_product_support"],
         })
     mapping_fields = [
@@ -296,8 +273,8 @@ def run_mapping_short_read_call(
 
     qc_values = dict(counters)
     qc_values.update({
-        "insert_size_median": "", "insert_size_mean": short_insert_mean or "",
-        "insert_size_standard_deviation": short_insert_sd or "", "insert_size_mad": "",
+        "insert_size_median": "", "insert_size_mean": "",
+        "insert_size_standard_deviation": "", "insert_size_mad": "",
         "insert_size_pairs": 0,
     })
     write_tsv(({"sample_id": sample_id, "metric": key, "value": value}
@@ -335,8 +312,8 @@ def run_mapping_short_read_call(
         "total_reads": counters.get("input_reads", 0), "total_read_pairs": counters.get("input_pairs", 0),
         "retained_reads": counters.get("retained_reads", 0), "retained_pairs": counters.get("retained_pairs", 0),
         "callable_loci": states["called"], "complete_loci": states["called"],
-        "partial_loci": states["detected_unresolved"] + states["low_coverage"] + states["ambiguous"] + states["estimated"],
-        "presence_only_loci": states["detected_unresolved"], "mixed_loci": states["mixed"],
+        "partial_loci": states["detected_unresolved"] + states["low_coverage"] + states["estimated"],
+        "presence_only_loci": states["detected_unresolved"], "mixed_loci": 0,
         "missing_loci": states["no_evidence"], "best_profile_id": best.get("best_profile_id", ""),
         "best_profile_distance": best.get("distance", ""), "profile_confidence": best.get("confidence", ""),
         "run_status": "success_partial" if states["called"] < len(loci) else "success",
@@ -356,16 +333,13 @@ def run_mapping_short_read_call(
     metadata_path = output / "short_read_run_metadata.json"
     metadata_path.write_text(json.dumps({
                        "schema_version": "2.0", "mlvamaps_version": __version__,
-                       "method": "landmark_first_fastq",
+                       "method": "product_first_fastq",
                        "minimap2_version": minimap2_version(minimap2_bin),
                        "database": database_path or "panel-derived",
-                       "insert_size": {"mean": short_insert_mean, "standard_deviation": short_insert_sd,
-                                       "physical_bounds_bp": short_fragment_bounds,
-                                       "source": "external_calibration" if short_insert_mean else "unavailable",
-                                       "pairs_used": 0}, "parameters": {"minimum_mapq": short_min_mapping_quality,
+                       "landmark_fragment_bounds_bp": short_fragment_bounds,
+                       "parameters": {"minimum_mapq": short_min_mapping_quality,
                        "minimum_supporting_fragments": min_depth,
                        "minimum_spanning_pairs": short_min_spanning_pairs,
-                       "confidence_threshold": short_confidence_threshold,
                        "maximum_candidate_repeat_count": short_max_candidate_repeat_count,
                        "local_assembly_enabled": not short_no_assembly,
                        "secondary_alignments": short_consider_secondary}}, indent=2, sort_keys=True) + "\n")
@@ -374,17 +348,15 @@ def run_mapping_short_read_call(
         reference_rows=reference_rows,
         closest_reference_bands=closest_reference_bands,
         presence_rows=recruitment, local_assembly_rows=[], short_read_rows=calls,
-        locus_group_rows=read_profiles(unified_paths["locus_group_calls"])
-                         if "locus_group_calls" in unified_paths else [],
     )
     report_path = output / "report.html"
     report_path.write_text(report_path.read_text().replace(
-        "MLVA analysis report", "MLVA analysis report · Method: landmark distances and molecule inference", 1
+        "MLVA analysis report", "MLVA analysis report · Method: rebuilt locus products sized as in assembly mode", 1
     ))
     if show_progress:
         detected = len(loci) - states["no_evidence"]
         print(f"[{sample_id}] {detected}/{len(loci)} loci have mapping evidence")
-        print(f"[{sample_id}] {states['called']} called, {states['ambiguous']} ambiguous, "
+        print(f"[{sample_id}] {states['called']} called, {states['detected_unresolved']} unresolved, "
               f"{states['low_coverage']} low coverage, {states['no_evidence']} no evidence")
     if not keep_intermediates:
         for path in (filtered1, filtered2, orphans):
@@ -398,7 +370,6 @@ def run_mapping_short_read_call(
         "myoga_loci": output / "myoga_loci.csv", "short_read_qc": output / "short_read_qc_summary.tsv",
         "short_read_recruitment": output / "short_read_recruitment_summary.tsv",
         "short_read_mapping": output / "short_read_mapping_evidence.tsv",
-        "overlap_fragment_calibration": overlap_path,
         "run_metadata": output / "short_read_run_metadata.json",
         **classification_paths,
         **unified_paths,

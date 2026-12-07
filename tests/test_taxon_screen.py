@@ -132,7 +132,6 @@ summary.write_text(json.dumps({
         sample_id="META",
         min_read_length=20,
         min_depth=1,
-        locus_mapping=False,
         threads=1,
         taxon_screen_index=str(index),
         deacon_bin=str(executable),

@@ -1068,14 +1068,16 @@ def test_reconstructed_query_uses_pcr_audit_and_must_match_final_allele(tmp_path
     assert bool(recovered) == (expected_status == "RECOVERED")
 
 
+@pytest.mark.parametrize("marker", ["query_locus_reconstruction.tsv", "common_locus_calls.tsv"])
 @pytest.mark.parametrize("stale_source", ["phylogeny/L1/query.fasta", "classification/query_amplicons.fasta",
                                           "local_locus_products.fasta", "local_assembly_pcr/matches.tsv"])
-def test_rejected_reconstruction_cannot_reenter_combined_distances_through_fallback(tmp_path, stale_source):
+def test_rejected_reconstruction_cannot_reenter_combined_distances_through_fallback(tmp_path, stale_source, marker):
     calls_path = _write_calls(tmp_path / "results", "S1", {"L1": 3})
     rows = _read_tsv(calls_path)
     rows[0]["product_size_bp"] = ""  # FASTQ estimates retain counts without a selected product.
-    (calls_path.parent / "query_locus_reconstruction.tsv").write_text(
-        "locus_id\texported\trepeat_count\nL1\tno\t2\n")
+    # Earlier versions wrote a reconstruction audit; current FASTQ runs write common_locus_calls.tsv.
+    (calls_path.parent / marker).write_text(
+        "locus_id\texported\trepeat_count\nL1\tno\t2\n" if marker.startswith("query") else "sample\tlocus\n")
     stale = calls_path.parent / stale_source
     stale.parent.mkdir(parents=True, exist_ok=True)
     if stale.suffix == ".tsv":

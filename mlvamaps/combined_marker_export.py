@@ -204,7 +204,8 @@ def recover_masked_sequences(
         sample_dir = Path(getattr(sample, "path")).parent
         assembly_sequences, retained_candidates = _retained_sample_sequences(sample_dir)
         reconstruction_path = sample_dir / "query_locus_reconstruction.tsv"
-        has_reconstruction = reconstruction_path.is_file()
+        # Any FASTQ result: only query_loci.fasta may supply sample sequence.
+        has_reconstruction = reconstruction_path.is_file() or (sample_dir / "common_locus_calls.tsv").is_file()
         reconstruction = {row["locus_id"]: row for row in _read_delimited(
             reconstruction_path)}
         rows_by_locus = {
@@ -255,10 +256,13 @@ def recover_masked_sequences(
                     break
                 validated_query = False
                 if source.endswith("/query_loci.fasta") and has_reconstruction:
-                    audit = reconstruction.get(locus_id, {})
                     expected_repeat = _finite_repeat(call.get("repeat_count"))
-                    if (audit.get("exported") != "yes" or
-                            (expected_repeat is not None and expected_repeat != _finite_repeat(audit.get("repeat_count")))):
+                    if reconstruction_path.is_file():  # Results from earlier versions carry an audit.
+                        audit = reconstruction.get(locus_id, {})
+                        if (audit.get("exported") != "yes" or
+                                (expected_repeat is not None and expected_repeat != _finite_repeat(audit.get("repeat_count")))):
+                            continue
+                    elif expected_repeat is None:  # query_loci.fasta holds only accepted products.
                         continue
                     validated_query = True
                 components = _masked_candidate(locus, candidate)

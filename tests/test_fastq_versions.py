@@ -65,7 +65,7 @@ def test_challenge_cli_runs_hard_loci_with_or_without_baseline(tmp_path, monkeyp
     workdir, output = tmp_path / "retained", tmp_path / "report.json"
     arguments = ["benchmark_fastq_inference.py", "--challenge", "--layouts", "paired",
                  "--copies", "1", "--repetitions", "1", "--sample-mode", "isolate",
-                 "--max-candidates", "32", "--max-likelihood-cells", "100000",
+                 "--max-candidates", "32",
                  "--output", str(output)]
     if baseline:
         arguments += ["--baseline-source", str(Path(__file__).resolve().parents[1]), "--workdir", str(workdir)]
@@ -93,7 +93,6 @@ def test_challenge_cli_runs_hard_loci_with_or_without_baseline(tmp_path, monkeyp
             assert measurement["artifact_sha256"]["calls.tsv"]
             argv = json.loads((workdir / layout / f"{version}_0" / "arguments.json").read_text())
             assert argv[argv.index("--fastq-max-candidates") + 1] == "32"
-            assert argv[argv.index("--fastq-max-likelihood-cells") + 1] == "100000"
             if layout == "challenge_paired":
                 assert measurement["assembly_audit"]["matched_cohort"]["sample_count"] == 1
                 assert measurement["assembly_audit"]["per_locus"]["long_array"]["assembly_numeric_loci"] == 0
@@ -172,7 +171,7 @@ def test_repeatability_requires_successful_workers_and_nonempty_matching_hashes(
     workdir = tmp_path / "retained"
     args = argparse.Namespace(workdir=workdir, output=workdir / "custom.json", baseline_source=None,
         copies=1, repetitions=2, sample_mode="isolate", layouts=["paired"], challenge=False,
-        max_candidates=None, max_likelihood_cells=None, ablations=[])
+        max_candidates=None, ablations=[])
     if exit_code:
         with pytest.raises(SystemExit) as error:
             benchmark.compare_versions(args, {"test_short_read_fingerprint_matches_assembly": fixture})
