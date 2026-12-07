@@ -23,10 +23,14 @@ flowchart TD
     Route -->|Assembly FASTA| AS[Contig products]
     QC --> Map[Map to observed references and measure molecules]
     DB[Reference panel and observed locus sequences] --> Map
+    QC --> LM[Landmark index of flank words]
     Map --> Rebuild[Rebuild one product per locus]
-    Rebuild --> Size[Sassy PCR and MLVA_finder product sizing]
+    Rebuild -->|Product rebuilt| Size[Sassy PCR and MLVA_finder product sizing]
     AS --> Size
+    Rebuild -->|No product| Est["Estimate: landmarks, graph paths, read-pair lengths, reference alleles"]
+    LM --> Est
     Size --> Calls[Calls and fingerprint]
+    Est -->|ESTIMATED| Calls
     Map --> Typing[Reference classification]
     AS -->|With database| Typing
     Calls --> Report[Profile comparison and HTML report]
@@ -74,8 +78,9 @@ evidence outputs for short reads, long reads and assemblies.
 
 Each FASTQ run also writes `genotype_evidence.tsv` (`EXACT`, `RECONSTRUCTED`,
 `LOW_COVERAGE`, `UNRESOLVED`, `AMBIGUOUS_LOCUS`), `sequence_alleles.tsv`, and
-`landmark_distances.tsv`, a diagnostic table of physical tract lengths that
-never changes a call. [Landmark method](docs/workflows/landmark-distances.md)
+`landmark_distances.tsv`, a table of physical tract lengths. It never overrides
+a rebuilt product, but can supply an `ESTIMATED` count for a locus with none.
+[Landmark method](docs/workflows/landmark-distances.md)
 
 `query_loci.fasta` holds the product behind each `PASS` call; combined-marker
 export uses these observed sequences, never a database sequence as a substitute.
@@ -200,8 +205,9 @@ Start with:
 | `calls.tsv` | Tidy per-locus calls and statuses. |
 | `locus_repeat_counts.tsv` | Compact individual-locus repeat counts. |
 
-FASTQ fingerprints and repeat distances use `PASS` counts only; other loci stay
-blank, with any sized value in `predicted_repeat_count`. See the
+FASTQ fingerprints and repeat distances use every reported count, including
+`LOW_DEPTH` and `ESTIMATED` ones; only loci with no count stay blank. Filter on
+`status` or `call_confidence` to keep `PASS` counts only. See the
 [output reference](docs/reference/outputs.md) for evidence files. Re-run existing
 samples into a fresh output directory to use the current caller; successful
 short-read batch samples resume by default, so use `--force` when reusing their

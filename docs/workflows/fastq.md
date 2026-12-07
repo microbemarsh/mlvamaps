@@ -87,12 +87,12 @@ keeps the per-locus support counts and `estimation_reason`.
 lists identical complete products seen in at least three molecules.
 `query_loci.fasta` holds the product behind each `PASS` call.
 
-## 5. Landmark distances (diagnostic)
+## 5. Landmark distances
 
 During QC every read also feeds the landmark index. `landmark_distances.tsv`
 records flank-to-flank spans, conditional chains and lower bounds on the panel
-scale. It is a diagnostic table and never sets or withholds a call.
-[Method](landmark-distances.md)
+scale. It never overrides a rebuilt product, but can supply an `ESTIMATED` count
+for a locus with none. [Method](landmark-distances.md)
 
 ## 6. Classify against references
 

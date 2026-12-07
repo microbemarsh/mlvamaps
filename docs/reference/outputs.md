@@ -55,7 +55,7 @@ reserved and cannot be used as a sample ID in a batch.
 | `short_read_microassembly.fasta` | Short reads with `--keep-intermediates`: products recovered by local assembly. |
 | `genotype_evidence.tsv` | FASTQ evidence label (`EXACT`, `RECONSTRUCTED`, `LOW_COVERAGE`, `UNRESOLVED`, `AMBIGUOUS_LOCUS`), independent support, anchors and strands. |
 | `sequence_alleles.tsv` | FASTQ complete products identically observed in at least three independent molecules, with SHA-256 identifiers, repeat sequence, pattern, interruptions, and partial terminal bases. |
-| `landmark_distances.tsv` | FASTQ diagnostic landmark spans, chains, lower bounds and panel-scale conversions; never used for calls. |
+| `landmark_distances.tsv` | FASTQ diagnostic landmark spans, chains, lower bounds and panel-scale conversions. Never overrides a rebuilt product; can supply an `ESTIMATED` count for a locus with none. |
 | `query_loci.fasta`, `taxonomic_query_sequences.fasta` | FASTQ product behind each `PASS` call. |
 | `fastq_performance.tsv` | FASTQ mapping, extraction and product-reconstruction timings, mapped-molecule throughput and landmark scan counts. |
 

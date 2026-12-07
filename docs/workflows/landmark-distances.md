@@ -1,10 +1,10 @@
 # Measuring repeat tracts with FASTQ landmark distances
 
 `mlvamaps call` writes `landmark_distances.tsv` for every short- and long-read
-FASTQ sample. It is a **diagnostic table**: it never sets or withholds a repeat
-count. Counts come only from a rebuilt product sized by the assembly caller
-([FASTQ workflow](fastq.md)), so they stay on the assembly's scale. Use the
-landmark table to see physical tract lengths where no product could be rebuilt.
+FASTQ sample. The table never overrides a rebuilt product: counts come first
+from a product sized by the assembly caller ([FASTQ workflow](fastq.md)), which
+keeps them on the assembly's scale. Where no product could be rebuilt, a
+landmark span, chain or fragment range can supply an `ESTIMATED` count.
 The standalone command below measures the same distances on raw input.
 
 ```bash
@@ -28,7 +28,7 @@ historical allele scale using observed primer products, requiring one
 consistent nonrepeat length across them, then apply the configured rounding.
 Missing or inconsistent calibration leaves those columns blank. A sample indel
 between a primer and a flank shifts the product size but not the flank-to-flank
-span, which is one reason these values are not used as calls.
+span, which is one reason a rebuilt product takes precedence over these values.
 
 During filtering, each accepted short-read fragment or long read contributes
 once. An indexed block search verifies candidate words against the full

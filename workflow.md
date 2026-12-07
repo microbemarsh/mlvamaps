@@ -32,12 +32,14 @@ flowchart TD
     Route -->|Assembly FASTA| AS[Contig products]
     QC --> Map[Map to observed references and measure molecules]
     DB[Reference panel and observed locus sequences] --> Map
+    QC --> LM[Landmark index of flank words]
     Map --> Rebuild[Rebuild one product per locus]
-    Rebuild --> Size[Sassy PCR and MLVA_finder product sizing]
+    Rebuild -->|Product rebuilt| Size[Sassy PCR and MLVA_finder product sizing]
     AS --> Size
+    Rebuild -->|No product| Est["Estimate: landmarks, graph paths, read-pair lengths, reference alleles"]
+    LM --> Est
     Size --> Calls[Calls and fingerprint]
-    QC --> LM[Landmark distances, diagnostic only]
-    LM --> Report
+    Est -->|ESTIMATED| Calls
     Map --> Typing[Reference classification]
     AS -->|With database| Typing
     Calls --> Report[Profile comparison and HTML report]
@@ -86,8 +88,9 @@ allele with the largest share of the fitted mixture. Other alleles appear in
 
 During QC, every read also feeds a landmark index (exact flank and interruption
 words). `landmark_distances.tsv` records physical spans, chains and lower
-bounds, and `fastq_performance.tsv` records scan counts. These never change a
-call. [Landmark method](docs/workflows/landmark-distances.md)
+bounds, and `fastq_performance.tsv` records scan counts. Landmarks never
+override a rebuilt product, but can supply an `ESTIMATED` count for a locus with
+none. [Landmark method](docs/workflows/landmark-distances.md)
 
 ## Short-read FASTQ
 
@@ -104,13 +107,21 @@ flowchart TD
     Input[R1 and optional R2] --> QC[Validate pairs, trim if requested, filter]
     QC --> Recruit[Flank-seed recruitment]
     QC --> Map[Competitive mapping, including orphans]
+    QC --> Scan[Landmark index and repeat-pair counts]
+    Map -->|Add mapped fragments| Recruit
     Map --> Measure[Measure reads and merged pairs]
     Recruit --> Measure
     Measure -->|Enough complete products| Product[Product consensus]
     Recruit -->|Otherwise| Local[Bounded local assembly]
-    Local --> Product
+    Local -->|One covered path| Product
+    Local -->|No single path| Window[Mapped-window consensus]
+    Window -->|Enough agreeing windows| Product
     Product --> PCR[Assembly PCR and sizing]
-    PCR --> Output[Calls, fingerprint and report]
+    PCR -->|PASS or LOW_DEPTH| Output[Calls, fingerprint and report]
+    Window -->|No product| Estimate["Estimate from the first source that gives a count:<br/>1. read spanning both flank landmarks<br/>2. candidate graph paths, or a strain mixture<br/>3. read-pair length model, paired reads<br/>4. landmark chain or fragment range<br/>5. reference-allele likelihood or tract lower bound"]
+    Scan --> Estimate
+    PCR -.->|Known tracts calibrate fragment lengths| Estimate
+    Estimate -->|ESTIMATED| Output
     Map -->|Reuse alignments| Classify[Reference classification]
     Classify --> Output
 ```
@@ -159,12 +170,16 @@ flowchart TD
     Input[Long-read FASTQ] --> Screen[Optional Deacon target screen]
     Screen --> QC[Length and mean-quality filtering]
     QC --> Map[Observed-reference mapping]
+    QC --> Scan[Landmark index]
     Map --> Measure[Measure locus windows]
     QC -->|Reads without a complete product| Rescue[Whole-read primer rescue]
     Measure --> Product[Product or window consensus]
     Rescue --> Product
     Product --> PCR[Assembly PCR and sizing]
-    PCR --> Report[Calls, fingerprint and report]
+    PCR -->|PASS or LOW_DEPTH| Report[Calls, fingerprint and report]
+    Product -->|No product| Estimate["Landmark span or chain, then reference-allele likelihood or tract lower bound"]
+    Scan --> Estimate
+    Estimate -->|ESTIMATED| Report
     Map -->|Reuse alignments| Classify[Reference classification]
     Classify --> Report
 ```
@@ -280,7 +295,7 @@ and [output reference](docs/reference/outputs.md) for complete file descriptions
 | Short-read orchestration and QC | [short_reads.py](mlvamaps/short_reads.py): `run_short_read_call`, `qc_read_pairs`; [short_read_mapping.py](mlvamaps/short_read_mapping.py): `run_mapping_short_read_call` |
 | Short-read recruitment and local assembly | [short_read_fragments.py](mlvamaps/short_read_fragments.py): `FlankRecruiter`, `assemble_fragments` |
 | Long-read orchestration | [pipeline.py](mlvamaps/pipeline.py): `run_call` |
-| Landmark diagnostics | [landmark_distances.py](mlvamaps/landmark_distances.py): `LandmarkAccumulator`; [landmark_call.py](mlvamaps/landmark_call.py): `write_landmark_distances` |
+| Landmark distances and estimates | [landmark_distances.py](mlvamaps/landmark_distances.py): `LandmarkAccumulator`; [landmark_call.py](mlvamaps/landmark_call.py): `write_landmark_distances`; [allele_inference.py](mlvamaps/allele_inference.py): `apply_landmark_estimates` |
 | Shared FASTQ driver and product calls | [unified_fastq.py](mlvamaps/unified_fastq.py): `run_unified_fastq_inference`; [allele_inference.py](mlvamaps/allele_inference.py): `product_calls`; [mapped_reconstruction.py](mlvamaps/mapped_reconstruction.py): `call_query_products` |
 | Product measurement and rounding | [locus_measurement.py](mlvamaps/locus_measurement.py): `measure_locus_product`, `find_anchor`; [calling.py](mlvamaps/calling.py): `assembly_equivalent_product_allele`, `legacy_round_repeat_count` |
 | PCR batching and native search | [in_silico_pcr.py](mlvamaps/in_silico_pcr.py): `_product_rows`, `_record_batch_product_rows`; [sassy_cli.py](mlvamaps/sassy_cli.py): `Searcher.prime_many` |

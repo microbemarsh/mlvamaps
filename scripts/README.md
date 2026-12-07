@@ -9,7 +9,8 @@ To time landmark indexing at high locus depth, run
 `python scripts/benchmark_default_landmarks.py BENCH_DIR --baseline-source BASELINE_CHECKOUT --coverage 1000 --layouts paired --repetitions 3`.
 The benchmark alternates versions on identical input files and records
 accuracy, memory, elapsed time and fingerprint hashes. Its [reference measurements](../docs/reference/default-landmark-runtime.json)
-were taken when landmarks could set calls; landmarks are now diagnostic only.
+were taken when landmarks were the default FASTQ decision; they now only supply
+`ESTIMATED` counts for loci with no rebuilt product.
 
 Run clean and difficult short-read fixtures against the current checkout without
 a baseline or server data:

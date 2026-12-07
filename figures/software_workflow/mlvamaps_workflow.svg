@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="792" viewBox="0 0 1120 792" role="img" aria-labelledby="mlvamaps_workflow-title mlvamaps_workflow-desc">
 <title id="mlvamaps_workflow-title">Reference construction and MLVA calling</title>
-<desc id="mlvamaps_workflow-desc">A reference panel and observed amplicons support both calling paths. Short-read junctions and calibrated direct spans support FASTQ counts. Conditional chains, lower bounds and optional paired-fragment intervals appear in the evidence. Assemblies use primer-bounded products.</desc>
+<desc id="mlvamaps_workflow-desc">A reference panel and observed amplicons support both calling paths. FASTQ reads rebuild one primer-to-primer product per locus, sized by the same PCR rule as an assembly product. A locus with reads but no product gets a labelled estimate. Assemblies use primer-bounded products.</desc>
 <rect width="1120" height="792" fill="#fcfcfa"/>
 <g font-family="Arial, Helvetica, sans-serif" transform="translate(59.7895 5.68434e-14) scale(1.04211)">
 <text x="40" y="53" font-size="32" font-weight="700" fill="#18211f">Reference construction and MLVA calling</text>
@@ -29,18 +29,18 @@
 <rect x="40" y="300" width="222" height="136" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
 <text x="56" y="332" font-size="19" font-weight="700" fill="#18211f">QC-passing reads</text>
 <text x="56" y="361" font-size="15" font-weight="400" fill="#455650">Illumina, ONT or HiFi</text>
-<text x="56" y="384" font-size="15" font-weight="400" fill="#455650">Reuse identical read scans.</text>
+<text x="56" y="384" font-size="15" font-weight="400" fill="#455650">Map to observed loci.</text>
 <text x="56" y="407" font-size="15" font-weight="400" fill="#455650">Count each molecule once.</text>
 <rect x="298" y="300" width="294" height="136" rx="8" fill="#eaf4f3" stroke="#216963" stroke-width="1.5"/>
-<text x="314" y="332" font-size="19" font-weight="700" fill="#18211f">Landmark distances</text>
-<text x="314" y="361" font-size="15" font-weight="400" fill="#455650">Flank words and short-read junctions</text>
-<text x="314" y="384" font-size="15" font-weight="400" fill="#455650">Direct spans and interruption chains</text>
-<text x="314" y="407" font-size="15" font-weight="400" fill="#455650">Partial reads give lower bounds</text>
+<text x="314" y="332" font-size="19" font-weight="700" fill="#18211f">Rebuild one product</text>
+<text x="314" y="361" font-size="15" font-weight="400" fill="#455650">Complete reads or merged pairs</text>
+<text x="314" y="384" font-size="15" font-weight="400" fill="#455650">Short-read local assembly</text>
+<text x="314" y="407" font-size="15" font-weight="400" fill="#455650">Consensus of mapped windows</text>
 <rect x="628" y="300" width="292" height="136" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
-<text x="644" y="332" font-size="19" font-weight="700" fill="#18211f">FASTQ count decision</text>
-<text x="644" y="361" font-size="15" font-weight="400" fill="#455650">Prefer calibrated direct spans.</text>
-<text x="644" y="384" font-size="15" font-weight="400" fill="#455650">Use supported fallback evidence.</text>
-<text x="644" y="407" font-size="15" font-weight="400" fill="#455650">Withhold conflicting counts.</text>
+<text x="644" y="332" font-size="19" font-weight="700" fill="#18211f">Estimate if no product</text>
+<text x="644" y="361" font-size="15" font-weight="400" fill="#455650">Landmark spans and chains</text>
+<text x="644" y="384" font-size="15" font-weight="400" fill="#455650">Graph paths and read-pair lengths</text>
+<text x="644" y="407" font-size="15" font-weight="400" fill="#455650">Reference-allele likelihood</text>
 <text x="40" y="472" font-size="15" font-weight="700" fill="#216963">Assembly FASTA</text>
 <path d="M 262 543 L 298 543" fill="none" stroke="#455650" stroke-width="1.7"/>
 <polygon points="290,539 298,543 290,547" fill="#455650"/>
@@ -48,6 +48,8 @@
 <polygon points="620,539 628,543 620,547" fill="#455650"/>
 <path d="M 774 436 L 774 486" fill="none" stroke="#455650" stroke-width="1.7"/>
 <polygon points="770,478 774,486 778,478" fill="#455650"/>
+<path d="M 445 436 L 445 486" fill="none" stroke="#455650" stroke-width="1.7"/>
+<polygon points="441,478 445,486 449,478" fill="#455650"/>
 <rect x="40" y="486" width="222" height="116" rx="8" fill="#f2f4f3" stroke="#71807c" stroke-width="1.5"/>
 <text x="56" y="518" font-size="19" font-weight="700" fill="#18211f">Assembly contigs</text>
 <text x="56" y="547" font-size="15" font-weight="400" fill="#455650">Panel primers locate</text>
@@ -58,8 +60,8 @@
 <text x="314" y="570" font-size="15" font-weight="400" fill="#455650">Apply the panel calibration.</text>
 <rect x="628" y="486" width="292" height="116" rx="8" fill="#fff" stroke="#71807c" stroke-width="1.5"/>
 <text x="644" y="518" font-size="19" font-weight="700" fill="#18211f">Calls and evidence</text>
-<text x="644" y="547" font-size="15" font-weight="400" fill="#455650">Accepted counts enter fingerprints.</text>
-<text x="644" y="570" font-size="15" font-weight="400" fill="#455650">Chains and pair limits are diagnostic.</text>
+<text x="644" y="547" font-size="15" font-weight="400" fill="#455650">Every count enters the fingerprint.</text>
+<text x="644" y="570" font-size="15" font-weight="400" fill="#455650">Each carries a status and confidence.</text>
 <path d="M 40 638 H 920" stroke="#c9d3ce" fill="none"/>
 <text x="40" y="669" font-size="18" font-weight="700" fill="#18211f">Reference classification</text>
 <text x="40" y="697" font-size="15" font-weight="400" fill="#455650">minimap2 maps FASTQ reads to observed loci. Parasail aligns assembly products when a database is supplied.</text>

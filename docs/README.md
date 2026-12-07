@@ -9,7 +9,7 @@ path, intermediate stage, output, and interpretation boundary.
 - [All three calling workflows: diagrams and source trace](../workflow.md)
 - [Architecture and resource flow](workflows/architecture.md)
 - [Accurate long-read and amplicon FASTQ](workflows/fastq.md)
-- [Landmark distances (diagnostic)](workflows/landmark-distances.md)
+- [Landmark distances](workflows/landmark-distances.md)
 - [Paired/single-end Illumina sequencing](workflows/illumina.md)
 - [Genome assemblies and optional read support](workflows/assembly.md)
 - [Reference building](workflows/reference-building.md)

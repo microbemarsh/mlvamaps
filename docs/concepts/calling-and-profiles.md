@@ -45,7 +45,8 @@ classification separately uses isolate support or mixture EM according to
 `--sample-mode`.
 
 `landmark_distances.tsv` reports physical tract lengths from landmark words. It
-is diagnostic and does not change calls. [Landmark evidence](../workflows/landmark-distances.md)
+never overrides a rebuilt product, but can supply an `ESTIMATED` count for a
+locus with none. [Landmark evidence](../workflows/landmark-distances.md)
 
 Missing data are never zero-filled. `presence_support` records detected
 molecules and `molecule_support` records molecules supporting the product.
@@ -55,9 +56,10 @@ molecules and `molecule_support` records molecules supporting the product.
 `mlva_fingerprint.tsv` contains one row with one column per panel locus.
 `mlva_fingerprint_probabilistic.tsv` contains long-form repeat counts and
 posterior values.
-Only `PASS` FASTQ counts populate the fingerprint. `predicted_repeat_count` is
-kept in the per-locus tables. The HTML report presents every panel locus, with
-withheld values separated from accepted counts.
+Every reported FASTQ count populates the fingerprint, including `LOW_DEPTH` and
+`ESTIMATED` ones; only loci with no count stay blank. Filter on `status` or
+`call_confidence` to keep `PASS` counts only. The HTML report presents every
+panel locus with its status.
 
 Assembly calls use the same fingerprint shape and historical integer/half-unit
 rounding convention. Product selection follows the MLVA_finder-compatible rule

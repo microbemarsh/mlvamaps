@@ -7,9 +7,6 @@ Both paths produce per-locus calls, fingerprints, profile matches and reports.
 
 ![Reference database construction, FASTQ calling, assembly product sizing and reference classification](../../figures/software_workflow/mlvamaps_workflow.png)
 
-The figure predates the product-first FASTQ caller; its FASTQ branch still shows
-landmark-first sizing.
-
 [SVG](../../figures/software_workflow/mlvamaps_workflow.svg) · [PDF](../../figures/software_workflow/mlvamaps_workflow.pdf)
 
 ## Resource ownership
@@ -57,8 +54,9 @@ the FASTQ is mapped once. Each molecule's measured repeat count contributes to
 reference likelihoods once, even when both mates align.
 
 During QC every read also feeds a landmark index. `landmark_distances.tsv` and
-`fastq_performance.tsv` record its physical tract measurements and scan counts;
-they never change a call. [Landmark method](landmark-distances.md)
+`fastq_performance.tsv` record its physical tract measurements and scan counts.
+Landmarks never override a rebuilt product, but can supply an `ESTIMATED` count
+for a locus with none. [Landmark method](landmark-distances.md)
 
 ## Global thread budget
 
