@@ -142,3 +142,24 @@ def test_native_batch_matches_individual_pcr_without_merging_records(monkeypatch
     assert _record_batch_product_rows(tasks) == expected
     assert len(calls) == 1
     assert {row["reference_id"] for row in expected} >= {"read0", "read1", "read2"}
+
+
+def test_priming_a_batch_larger_than_the_cache_bound_keeps_the_whole_batch(monkeypatch):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append(command)
+        return subprocess.CompletedProcess(
+            command, 0, "pat_id\ttext_id\tcost\tstrand\tstart\tend\tmatch_region\tcigar\n", "")
+
+    monkeypatch.setattr(sassy_cli, "_resolve_executable", lambda: "/conda/bin/sassy")
+    monkeypatch.setattr(sassy_cli.subprocess, "run", fake_run)
+    searcher = sassy_cli.Searcher(rc=False)
+    patterns = [b"AAAA", b"CCCC", b"GGGG", b"TTTT"]
+    texts = [f"{index:012b}".replace("0", "A").replace("1", "C").encode() for index in range(1100)]
+    searcher.prime_many(patterns, texts, 2)  # 4,400 pairs, above the 4,096 bound
+
+    for text in texts:
+        for pattern in patterns:
+            assert searcher.search(pattern, text, 2) == []
+    assert len(calls) == 1

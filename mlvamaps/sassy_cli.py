@@ -130,16 +130,18 @@ class Searcher:
             matches_by_target[key].append(
                 self._match_from_row(row, len(pattern_texts[pattern_index]))
             )
+        # ponytail: bound the shared per-thread cache across samples by dropping
+        # older searches before storing this one. Evicting afterwards discarded
+        # pairs the caller had just primed, relaunching Sassy for each of them.
+        # The cache can exceed the bound by one call's results, which callers
+        # already bound; a byte-budgeted native cache is the upgrade path.
+        while len(self._cache) > 4096:
+            self._cache.pop(next(iter(self._cache)))
         for index, pattern in enumerate(missing):
             for name, text in targets.items():
                 previous = self._cache.get((pattern, text))
                 if previous is None or previous[0] < k:
                     self._cache[(pattern, text)] = (k, matches_by_target[f"p{index}", name])
-        # ponytail: bound the shared per-thread cache across samples. Large PCR
-        # batches may re-search evicted pairs; a byte-budgeted native cache is
-        # the upgrade path if profiling shows that this ceiling is restrictive.
-        while len(self._cache) > 4096:
-            self._cache.pop(next(iter(self._cache)))
 
     def _command(self, patterns_path: Path, texts_path: Path, k: int) -> list[str]:
         command = [

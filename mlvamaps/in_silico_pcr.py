@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import gzip
 import itertools
+import multiprocessing
 import re
 import warnings
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
@@ -110,6 +111,11 @@ def _expand_degenerate(primer: str) -> tuple[str, ...]:
     except KeyError as exc:
         raise ValueError(f"Unsupported primer base {exc.args[0]!r} in {primer!r}") from exc
     return tuple("".join(parts) for parts in itertools.product(*choices))
+
+
+# Workers start clean rather than forked: a FASTQ call reaches PCR holding every
+# read ID and alignment, and each forked worker gradually takes a private copy.
+_WORKER_CONTEXT = multiprocessing.get_context("spawn")
 
 
 def _new_searcher():
@@ -540,7 +546,7 @@ def _product_rows(
                 )
 
         with ProcessPoolExecutor(
-            max_workers=min(thread_count, len(loci))
+            max_workers=min(thread_count, len(loci)), mp_context=_WORKER_CONTEXT
         ) as executor:
             for locus_rows in _bounded_ordered_map(
                 executor,
@@ -554,7 +560,7 @@ def _product_rows(
         for record_rows in record_results:
             rows.extend(record_rows)
     else:
-        with ProcessPoolExecutor(max_workers=thread_count) as executor:
+        with ProcessPoolExecutor(max_workers=thread_count, mp_context=_WORKER_CONTEXT) as executor:
             for record_rows in _bounded_ordered_map(
                 executor,
                 _record_batch_product_rows,
