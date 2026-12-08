@@ -11,6 +11,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 
 import numpy as np
@@ -199,6 +200,37 @@ def alignment_statistics(alignment, context):
     }
 
 
+class _ReferenceScores(Mapping):
+    """One molecule's reference scores, stored per observed sequence.
+
+    References sharing a sequence share its score, so the per-reference table
+    is rebuilt on demand: stored per molecule it costs about 0.5 MB each
+    against a thousand-genome catalog.
+    """
+    __slots__ = ("candidates", "members", "unknown")
+
+    def __init__(self, candidates, members, unknown):
+        self.candidates, self.members, self.unknown = candidates, members, unknown
+
+    def expanded(self):
+        scores = {reference: score for candidate, score in self.candidates.items()
+                  for reference in self.members[candidate]}
+        scores[UNKNOWN] = self.unknown
+        return scores
+
+    def __getitem__(self, reference):
+        return self.expanded()[reference]
+
+    def __iter__(self):
+        return iter(self.expanded())
+
+    def __len__(self):
+        return len(self.expanded())
+
+    def items(self):
+        return self.expanded().items()
+
+
 def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
                            measured_repeats=None, allow_multi_locus=False):
     if not math.isfinite(repeat_scale) or repeat_scale <= 0:
@@ -281,24 +313,25 @@ def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
         if measured is not None and reference_count is not None:
             repeat_delta = float(measured) - float(reference_count)
         repeat_score = -abs(repeat_delta) / repeat_scale if repeat_delta is not None else 0.0
-        for reference in members[row.candidate_id]:
-            by_molecule[(row.locus_id, row.molecule_id)][reference][row.mate] = (sequence_score, repeat_score)
+        # A reference has one sequence per locus, so its score is its candidate's.
+        if members[row.candidate_id]:
+            by_molecule[(row.locus_id, row.molecule_id)][row.candidate_id][row.mate] = (sequence_score, repeat_score)
     results = {}
-    for key, references in sorted(by_molecule.items()):
-        mates = {mate for scores in references.values() for mate in scores}
+    for key, candidates in sorted(by_molecule.items()):
+        mates = {mate for scores in candidates.values() for mate in scores}
         per_mate_floor = {
-            mate: min(scores[mate][0] for scores in references.values() if mate in scores) - 8.0
+            mate: min(scores[mate][0] for scores in candidates.values() if mate in scores) - 8.0
             for mate in mates
         }
-        results[key] = {}
-        for reference, scores in references.items():
+        scored = {}
+        for candidate, scores in candidates.items():
             # Both mates contribute sequence evidence; their shared repeat length
             # is one molecule-level observation, not two independent counts.
             sequence_score = sum(scores[mate][0] if mate in scores else per_mate_floor[mate] for mate in mates)
             repeat_score = min((value[1] for value in scores.values()), default=0.0)
-            results[key][reference] = sequence_score + repeat_score
+            scored[candidate] = sequence_score + repeat_score
         span = sum(maximum_span[(key[1], mate, key[0])] for mate in mates)
-        results[key][UNKNOWN] = -max(4.0, 0.1 * span)
+        results[key] = _ReferenceScores(scored, members, -max(4.0, 0.1 * span))
     return results, errors
 
 
@@ -347,6 +380,8 @@ def classify_molecules(likelihoods, reference_ids, *, sample_mode="isolate", pen
     matrix = np.empty((len(observations), len(references)), dtype=float)
     for i, key in enumerate(observations):
         scores = likelihoods[key]
+        if isinstance(scores, _ReferenceScores):
+            scores = scores.expanded()
         floor = min(scores.values()) - 8.0
         matrix[i] = [scores.get(ref, floor) for ref in references]
     if not np.isfinite(matrix).all():
@@ -357,7 +392,9 @@ def classify_molecules(likelihoods, reference_ids, *, sample_mode="isolate", pen
     # references must not add taxon support just because the catalog is larger.
     equivalent = {}
     for j, ref in enumerate(references):
-        signature = (ref == UNKNOWN, tuple(np.round(matrix[:, j], 10)))
+        # Bytes, not a tuple of float objects (five times the matrix); adding
+        # zero keeps -0.0 and 0.0 equal, as they compare.
+        signature = (ref == UNKNOWN, (np.round(matrix[:, j], 10) + 0.0).tobytes())
         equivalent.setdefault(signature, []).append(j)
     groups = list(equivalent.values())
     grouped_matrix = matrix[:, [indexes[0] for indexes in groups]]

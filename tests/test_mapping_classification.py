@@ -155,6 +155,18 @@ def test_duplicate_alignments_and_reference_copies_do_not_add_support():
     assert copies[0]["model_weight"] == pytest.approx(original[0]["model_weight"])
 
 
+def test_reference_scores_are_stored_per_sequence_not_per_reference():
+    a, b = context("a"), context("b", 6)
+    members = {"a": [f"A{index}" for index in range(500)], "b": ["B"]}
+    scores, _ = molecule_log_likelihoods([alignment(a), alignment(b, cs=":6-gaga:14")], [a, b], members)
+    row = scores[("L1", "m1")]
+    assert len(row.candidates) == 2
+    assert list(row) == members["a"] + ["B", UNKNOWN]
+    assert row["A499"] == 0 and row["B"] == -2
+    groups, _ = classify_molecules(scores, members["a"] + ["B"])
+    assert groups[0]["references"] == sorted(members["a"])
+
+
 def test_em_resolves_mixture_and_has_monotone_objective():
     values = np.array([[0, -12]] * 7 + [[-12, 0]] * 3 + [[0, 0]] * 5)
     fractions, history = fit_reference_mixture(values, np.ones(len(values)))
