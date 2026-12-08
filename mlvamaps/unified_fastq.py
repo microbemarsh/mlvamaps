@@ -60,8 +60,8 @@ def run_unified_fastq_inference(
 ) -> tuple[list[dict[str, object]], list[CandidateEvidence], dict[tuple[str, str], int | float], dict[str, Path]]:
     """Map observed loci, measure molecules, and optionally retain mappings for typing.
 
-    ``reference_alignments`` is filled in place so callers can reuse this exact
-    observed-reference mapping for classification without mapping FASTQ twice.
+    ``reference_alignments`` is filled in place with the recruited molecules'
+    alignments, so classification reuses this mapping without mapping FASTQ twice.
     """
     outdir = Path(outdir)
     thresholds = replace(inference_limits or InferenceThresholds(), minimum_molecules=minimum_molecules)
@@ -98,8 +98,6 @@ def run_unified_fastq_inference(
             include_unknown_repeats=bool(database_path), retain_all_competitors=bool(database_path),
         ))
     mapped_at = perf_counter()
-    if database_path and reference_alignments is not None:
-        reference_alignments.extend(alignments)
     from .mapped_reconstruction import recruit_mapping_fragments
 
     ambiguous_assignments, shared_pools = {}, {}
@@ -154,6 +152,10 @@ def run_unified_fastq_inference(
                 if primer_assignments is None:
                     primer_assignments = []
                 primer_assignments.extend(rescued)
+    if database_path and reference_alignments is not None:
+        # Classification scores the molecules recruited to each locus; reads that
+        # merely share a seed with a locus are not evidence about its references.
+        reference_alignments.extend(inference_alignments)
     if primer_assignments:
         from .locus_measurement import measure_locus_product
 

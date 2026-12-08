@@ -173,8 +173,11 @@ def repeat_interval(sequence: str, locus: Locus) -> tuple[int, int]:
     unit = repeat_unit_length(locus)
     nominal_bp = unit * locus.nominal_repeat_units
     if nominal_bp and locus.expected_product_size_bp:
-        start = max(0, (len(sequence) - nominal_bp) // 2)
-        return start, min(len(sequence), start + nominal_bp)
+        # Alleles differ in the repeat, not in the flanks: every product keeps
+        # the nominal product's flank lengths and the repeat takes the rest.
+        flank = max(0, locus.expected_product_size_bp - nominal_bp)
+        start = min(flank // 2, len(sequence))
+        return start, max(start, len(sequence) - (flank - flank // 2))
     start = len(locus.forward_primer) + len(locus.left_flank_sequence)
     end = len(sequence) - len(locus.right_flank_sequence) - len(locus.reverse_primer)
     return max(0, start), max(start, end)

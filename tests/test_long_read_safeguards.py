@@ -1,4 +1,8 @@
+import random
+import shutil
 from dataclasses import replace
+
+import pytest
 
 from mlvamaps.alignment_evidence import CandidateAlignment
 from mlvamaps.allele_inference import InferenceThresholds
@@ -18,6 +22,34 @@ def test_spooled_qc_uses_one_stream_and_preserves_quality_and_random_access():
         assert spool.get("99").quality == "I" * 80
         assert all(isinstance(offset, int) for offset in spool.offsets.values())
     assert spool.handle.closed
+
+
+@pytest.mark.skipif(not shutil.which("minimap2"), reason="minimap2 is not installed")
+@pytest.mark.parametrize("technology", ["ont", "ont-hq", "hifi"])
+def test_a_genomic_read_sharing_only_a_seed_with_a_locus_is_not_mapped(tmp_path, technology):
+    from mlvamaps.minimap_mapping import map_reads_to_candidates_bam
+
+    rng = random.Random(7)
+    product = "".join(rng.choices("ACGT", k=300))
+    background = "".join(rng.choices("ACGT", k=2000))
+    # Two alleles of one locus: every read at the locus is aligned to both.
+    alleles = {"short": product, "long": product[:160] + product[140:160] + product[160:]}
+    (tmp_path / "contexts.fasta").write_text("".join(f">{name}\n{sequence}\n" for name, sequence in alleles.items()))
+    # Mismatched neighbours keep the 18 shared bases from extending by chance.
+    different = str.maketrans("ACGT", "CGTA")
+    reads = {"chance": background[:1000] + product[96:100].translate(different) + product[100:118]
+                       + product[118:122].translate(different) + background[1000:],
+             "overlap": background[:1000] + product[:30]}
+    (tmp_path / "reads.fastq").write_text(
+        "".join(f"@{name}\n{sequence}\n+\n{'I' * len(sequence)}\n" for name, sequence in reads.items()))
+    rows = map_reads_to_candidates_bam(
+        tmp_path / "contexts.fasta", tmp_path / "reads.fastq", None,
+        [CandidateContext(name, "L", sequence, len(sequence) // 20, 20, 140, len(sequence) - 140, "", "")
+         for name, sequence in alleles.items()], tmp_path / "reads.bam", 1, technology,
+        query_reads={name: ReadRecord(name, sequence, "I" * len(sequence)) for name, sequence in reads.items()})
+    assert sorted((row.molecule_id, row.candidate_id) for row in rows) == [("overlap", "long"), ("overlap", "short")]
+    # Both alignments hold the same copy of the read's bases, not one each.
+    assert rows[0].query_sequence is rows[1].query_sequence
 
 
 

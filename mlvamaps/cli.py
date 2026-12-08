@@ -376,7 +376,8 @@ def build_parser(*, advanced: bool = False) -> argparse.ArgumentParser:
         "--read-technology",
         choices=("auto", "illumina", "accurate-long", "ont", "ont-hq", "hifi"),
         default="auto",
-        help="Read technology for FASTQ mapping; ont/ont-hq/hifi select the corresponding preset (-i sr selects Illumina)",
+        help="Read technology for FASTQ mapping; ont/ont-hq/hifi select the corresponding preset and auto maps "
+             "long reads as ont-hq (-i sr selects Illumina)",
     )
     call.add_argument(
         "--manifest",

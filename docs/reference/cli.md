@@ -86,7 +86,7 @@ model and [migration](../workflows/emu-migration.md) for removed options.
 | `--fq1 FASTQ` | None | Mate 1 or single-end Illumina FASTQ. |
 | `--fq2 FASTQ` | None | Mate 2; requires `--fq1`. |
 | `--short-reads` | Off | Treat `-i DIRECTORY` as paired short reads and match exact `PREFIX_1.fastq.gz`/`PREFIX_2.fastq.gz` names. |
-| `--read-technology` | `auto` | `ont`, `ont-hq`, and `hifi` select long-read mapping presets; `accurate-long` uses HiFi. An explicit `--recruitment-preset` takes precedence. `-i sr` accepts only `auto` or `illumina`. |
+| `--read-technology` | `auto` | `ont`, `ont-hq`, and `hifi` select the minimap2 long-read presets `map-ont`, `lr:hq` and `map-hifi`; `accurate-long` uses HiFi. `auto` maps long reads as `ont-hq`, so pass `hifi` for PacBio HiFi reads. An explicit `--recruitment-preset` takes precedence. `-i sr` accepts only `auto` or `illumina`. |
 | `--short-min-read-length` | `40` | Minimum post-trim length. |
 | `--short-min-mean-quality` | `15` | Minimum mean Phred quality. |
 | `--short-trim-quality` | `0` | Conservative 3-prime trim threshold; zero disables trimming. |

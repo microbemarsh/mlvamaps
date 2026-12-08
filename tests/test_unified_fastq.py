@@ -77,7 +77,7 @@ def test_calibrated_legacy_panel_uses_observed_repeat_sequence_as_template(tmp_p
     )
     database = tmp_path / "database"
     database.mkdir()
-    observed = "AAAA" + "ATGC" * 4 + "GGGG" + "GGGG"
+    observed = "AAAA" + "TTTT" + "ATGC" * 4 + "GGGG" + "GGGG"
     (database / f"{locus.locus_id}.fasta").write_text(f">R1\n{observed}\n")
     (database / "reference_metadata.tsv").write_text(
         "reference_id\ttaxon_id\ttaxon_name\nR1\t1\tone\n"
@@ -88,6 +88,16 @@ def test_calibrated_legacy_panel_uses_observed_repeat_sequence_as_template(tmp_p
     assert [context.repeat_count for context in contexts] == [3, 4, 5]
     assert next(context for context in contexts if context.repeat_count == 4).sequence == observed
     assert all("N" not in context.sequence for context in contexts)
+
+
+def test_legacy_panel_alleles_differ_in_the_repeat_not_in_the_flanks():
+    from mlvamaps.candidate_contexts import repeat_interval
+
+    locus = Locus("legacy_4bp_32bp_4U", forward_primer="AAAA", reverse_primer="CCCC",
+                  repeat_unit_length_bp=4, expected_product_size_bp=32, nominal_repeat_units=4)
+    assert repeat_interval("A" * 32, locus) == (8, 24)
+    assert repeat_interval("A" * 40, locus) == (8, 32)
+    assert repeat_interval("A" * 12, locus) == (8, 8)
 
 
 def test_unusable_candidate_error_names_locus_and_missing_state(tmp_path):

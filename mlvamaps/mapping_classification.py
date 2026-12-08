@@ -86,7 +86,16 @@ def _coverage_gated_missing_loci(
 
 _CS = re.compile(r":(\d+)|=([A-Za-z]+)|\*([A-Za-z]{2})|\+([A-Za-z]+)|-([A-Za-z]+)")
 _CIGAR = re.compile(r"(\d+)([MIDNSHP=X])")
+_LEFT_CLIP, _RIGHT_CLIP = re.compile(r"^(\d+)[SH]"), re.compile(r"(\d+)[SH]$")
 UNKNOWN = "__unclassified__"
+# The unclassified component reads a molecule as coming from a sequence this
+# far, per base, from its best reference.
+UNKNOWN_DIVERGENCE = 0.05
+# Highest per-base error (substitutions plus indels) a read type is credited
+# with. Differences beyond it count against a reference instead of being
+# explained away as sequencing error.
+# ponytail: fixed per-technology ceilings; base qualities are the upgrade path.
+ERROR_CEILING = {"assembly": 0.001, "illumina": 0.005, "hifi": 0.005, "ont-hq": 0.05, "ont": 0.15}
 MATCH_FIELDS = [
     "sample_id", "match_type", "reference_id", "equivalent_references", "taxon_id", "taxon_name",
     "rank", "distance", "log_likelihood", "model_weight", "locus_balanced_fraction",
@@ -152,7 +161,7 @@ def alignment_statistics(alignment, context):
             raise ValueError("Classification requires cs tags or extended CIGAR")
     position = alignment.reference_start
     matched = mismatches = insertions = deletions = repeat_delta = 0
-    repeat_insertions = repeat_deletions = 0
+    repeat_insertions = repeat_deletions = repeat_mismatches = 0
     outside_bases = 0
     for operation, length in operations:
         if operation in "SH":
@@ -173,6 +182,7 @@ def alignment_statistics(alignment, context):
             outside_bases += outside
         elif operation == "X":
             mismatches += length
+            repeat_mismatches += overlap
             outside_bases += outside
         elif operation == "I":
             insertions += outside
@@ -184,19 +194,27 @@ def alignment_statistics(alignment, context):
             repeat_deletions += overlap
         if operation != "I":
             position += length
-    spanning = (
+    # A read that stops inside the repeat still shows the units it has that the
+    # reference lacks, so its net repeat indel counts as it does for a spanning read.
+    countable = (
         context.repeat_count is not None and context.repeat_unit_length > 0
         and context.repeat_end >= context.repeat_start
-        and alignment.reference_start <= context.repeat_start - 3
-        and alignment.reference_end >= context.repeat_end + 3
     )
     # Opposing indels with zero net length are sequence differences, not a
     # repeat-count change. Only the net length event belongs to the repeat term.
     balanced_indels = min(repeat_insertions, repeat_deletions)
+    # Read bases clipped where the reference still had sequence to align.
+    left, right = _LEFT_CLIP.search(alignment.cigar), _RIGHT_CLIP.search(alignment.cigar)
+    unexplained = (
+        min(int(left.group(1)) if left else 0, alignment.reference_start)
+        + min(int(right.group(1)) if right else 0, max(0, len(context.sequence) - alignment.reference_end))
+    )
     return {
         "matches": matched, "mismatches": mismatches, "insertions": insertions + balanced_indels,
         "deletions": deletions + balanced_indels, "outside_bases": outside_bases,
-        "repeat_delta": repeat_delta / context.repeat_unit_length if spanning else None,
+        "repeat_delta": repeat_delta / context.repeat_unit_length if countable else None,
+        "unexplained_bases": unexplained, "repeat_mismatches": repeat_mismatches,
+        "repeat_indels": balanced_indels,
     }
 
 
@@ -232,7 +250,7 @@ class _ReferenceScores(Mapping):
 
 
 def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
-                           measured_repeats=None, allow_multi_locus=False):
+                           measured_repeats=None, allow_multi_locus=False, error_ceiling=0.25):
     if not math.isfinite(repeat_scale) or repeat_scale <= 0:
         raise ValueError("Classification repeat scale must be finite and positive")
     context_by_id = {c.candidate_id: c for c in contexts}
@@ -255,7 +273,20 @@ def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
         if key not in best or alignment.alignment_score > best[key].alignment_score:
             best[key] = alignment
     stats = {key: alignment_statistics(row, context_by_id[row.candidate_id]) for key, row in best.items()}
-    best = {key: row for key, row in best.items() if stats[key]["outside_bases"] >= 6}
+
+    def read_at_locus(row):
+        return row.molecule_id, row.mate, row.locus_id
+
+    # A read informs a locus when, on any of its references, it reaches a flank
+    # and aligns more bases than it leaves clipped over reference sequence. The
+    # references do not all place the flank boundary on the same base, and a
+    # read that only shares a short stretch with the locus came from elsewhere.
+    informative = {
+        read_at_locus(row) for key, row in best.items()
+        if stats[key]["outside_bases"] >= 6
+        and stats[key]["matches"] + stats[key]["mismatches"] > stats[key]["unexplained_bases"]
+    }
+    best = {key: row for key, row in best.items() if read_at_locus(row) in informative}
     # Estimate errors from the best observed alignment per read, with pseudocounts.
     primary = {}
     for key, row in best.items():
@@ -267,7 +298,9 @@ def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
         for field in ("matches", "mismatches", "insertions", "deletions"):
             totals[field] += stats[key][field]
     denominator = sum(totals.values())
-    errors = {field: min(0.25, max(1e-4, totals[field] / denominator)) for field in ("mismatches", "insertions", "deletions")}
+    observed = sum(totals.values()) - totals["matches"]
+    credited = min(1.0, error_ceiling * denominator / observed)
+    errors = {field: max(1e-4, credited * totals[field] / denominator) for field in ("mismatches", "insertions", "deletions")}
     logs = {field: math.log(value / (3 if field == "mismatches" else 1)) for field, value in errors.items()}
     molecule_rows = defaultdict(list)
     for key, row in best.items():
@@ -296,17 +329,32 @@ def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
                 row.alignment_score > best[selected[key[:3]]].alignment_score):
             selected[key[:3]] = key
     best = {key: best[key] for key in selected.values()}
-    maximum_span = defaultdict(int)
+    def repeat_error_score(values):
+        return (values["repeat_mismatches"] * logs["mismatches"]
+                + values["repeat_indels"] * (logs["insertions"] + logs["deletions"]))
+
+    least_unexplained, repeat_ceiling = {}, {}
     for key, row in best.items():
-        maximum_span[(row.molecule_id, row.mate, row.locus_id)] = max(
-            maximum_span[(row.molecule_id, row.mate, row.locus_id)], stats[key]["outside_bases"]
-        )
+        read = read_at_locus(row)
+        least_unexplained[read] = min(least_unexplained.get(read, math.inf), stats[key]["unexplained_bases"])
+    for key, row in best.items():
+        read, values = read_at_locus(row), stats[key]
+        if (values["repeat_delta"] is not None and abs(values["repeat_delta"]) < 0.5
+                and values["unexplained_bases"] == least_unexplained[read]):
+            repeat_ceiling[read] = max(repeat_ceiling.get(read, -math.inf), repeat_error_score(values))
     by_molecule = defaultdict(lambda: defaultdict(dict))
     for key, row in best.items():
         values = stats[key]
-        sequence_score = sum(values[field] * logs[field] for field in logs)
-        uncovered = maximum_span[(row.molecule_id, row.mate, row.locus_id)] - values["outside_bases"]
-        sequence_score += uncovered * logs["insertions"]
+        error_score = sum(values[field] * logs[field] for field in logs)
+        # A reference of another repeat length aligns the read with a gap that
+        # can swallow the read's own errors. Inside the repeat it may not look
+        # better than the best reference that fits the read without such a gap.
+        # ponytail: uncapped when no reference has the read's repeat length;
+        # rescoring against a resized reference is the upgrade path.
+        error_score += min(0.0, repeat_ceiling.get(read_at_locus(row), math.inf) - repeat_error_score(values))
+        # Bases this reference leaves clipped while another reference aligns them.
+        uncovered = values["unexplained_bases"] - least_unexplained[read_at_locus(row)]
+        sequence_score = error_score + uncovered * logs["insertions"]
         repeat_delta = values["repeat_delta"]
         measured = (measured_repeats or {}).get((row.locus_id, row.molecule_id))
         reference_count = context_by_id[row.candidate_id].repeat_count
@@ -315,7 +363,11 @@ def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
         repeat_score = -abs(repeat_delta) / repeat_scale if repeat_delta is not None else 0.0
         # A reference has one sequence per locus, so its score is its candidate's.
         if members[row.candidate_id]:
-            by_molecule[(row.locus_id, row.molecule_id)][row.candidate_id][row.mate] = (sequence_score, repeat_score)
+            by_molecule[(row.locus_id, row.molecule_id)][row.candidate_id][row.mate] = (
+                sequence_score, repeat_score, error_score,
+                sum(values[field] for field in logs), values["matches"] + values["mismatches"])
+    # Under the unclassified component every error is this much less surprising.
+    relief = math.log1p(UNKNOWN_DIVERGENCE / sum(errors.values()))
     results = {}
     for key, candidates in sorted(by_molecule.items()):
         mates = {mate for scores in candidates.values() for mate in scores}
@@ -330,8 +382,12 @@ def molecule_log_likelihoods(alignments, contexts, members, repeat_scale=1.0,
             sequence_score = sum(scores[mate][0] if mate in scores else per_mate_floor[mate] for mate in mates)
             repeat_score = min((value[1] for value in scores.values()), default=0.0)
             scored[candidate] = sequence_score + repeat_score
-        span = sum(maximum_span[(key[1], mate, key[0])] for mate in mates)
-        results[key] = _ReferenceScores(scored, members, -max(4.0, 0.1 * span))
+        # Unclassified: the best reference's alignment read as a diverged
+        # sequence, so its errors cost less and its aligned bases a little more.
+        top = candidates[max(sorted(scored), key=scored.get)].values()
+        unknown = (sum(value[2] + relief * value[3] for value in top)
+                   - max(4.0, UNKNOWN_DIVERGENCE * sum(value[4] for value in top)))
+        results[key] = _ReferenceScores(scored, members, unknown)
     return results, errors
 
 
@@ -386,6 +442,9 @@ def classify_molecules(likelihoods, reference_ids, *, sample_mode="isolate", pen
         matrix[i] = [scores.get(ref, floor) for ref in references]
     if not np.isfinite(matrix).all():
         raise ValueError("Reference log likelihoods must be finite")
+    # A molecule a reference explains worse than the unclassified component is
+    # an outlier for that reference, and costs it no more than a missing locus.
+    matrix = np.maximum(matrix, matrix[:, -1:] - 8.0)
     for j, reference in enumerate(references):
         matrix[:, j] -= (penalties or {}).get(reference, 0.0) / weights.sum()
     # Identical evidence columns share one prior and one EM component. Duplicate
@@ -413,7 +472,10 @@ def classify_molecules(likelihoods, reference_ids, *, sample_mode="isolate", pen
     rows.sort(key=lambda row: (-row["locus_balanced_fraction"], -row["log_likelihood"], row["references"]))
     return rows, {
         "iterations": max(0, len(history) - 1), "objective_history": history,
-        "converged": len(history) < 501, "molecules": len(observations),
+        # The fit has converged once an iteration no longer improves the
+        # objective; fractions shared by near-identical references drain slowly.
+        "converged": len(history) < 3 or history[-1] - history[-2] < 1e-6 * float(weights.sum()),
+        "molecules": len(observations),
         "loci": len(depths), "effective_molecules": float(weights.sum()),
         "sample_mode": sample_mode,
     }
@@ -498,6 +560,7 @@ def run_mapping_classification(
     likelihoods, errors = molecule_log_likelihoods(
         alignments, contexts, members, repeat_scale, measured_repeats,
         reads1 is not None and technology != "illumina",
+        ERROR_CEILING.get(technology if reads1 is not None else "assembly", 0.25),
     )
     reference_loci = defaultdict(set)
     for context in contexts:

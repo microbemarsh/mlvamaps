@@ -211,6 +211,66 @@ def test_unclassified_component_prevents_forcing_poor_matches():
     assert classify_molecules({}, ["A"])[0] == []
 
 
+def test_an_inserted_repeat_unit_cannot_hide_the_reads_own_errors():
+    short, true = context("a", 4), context("b", 6)
+    # The read has six units and one error in the repeat. Aligned to the
+    # four-unit reference, the two inserted units swallow that error.
+    rows = [alignment(true, cs=":8*ct:15"), alignment(short, cs=":8+caga:12", cigar="8=4I12=")]
+    row = molecule_log_likelihoods(rows, [short, true], {"a": ["A"], "b": ["B"]})[0][("L1", "m1")]
+    assert row["B"] < 0
+    assert row["A"] == pytest.approx(row["B"] - 2)
+
+
+def test_a_read_ending_inside_the_repeat_still_counts_units_the_reference_lacks():
+    short, true = context("a", 4), context("b", 6)
+    rows = [alignment(true, end=18, cs=":18"), alignment(short, end=14, cs=":8+gaga:6", cigar="8=4I6=")]
+    row = molecule_log_likelihoods(rows, [short, true], {"a": ["A"], "b": ["B"]})[0][("L1", "m1")]
+    assert (row["A"], row["B"]) == (-2, 0)
+
+
+def test_unclassified_wins_only_when_errors_are_dense():
+    a = context("a", 12)
+    rows = [alignment(a, molecule="one", cs=":2*ac:33"), alignment(a, molecule="many", cs="*ac:2" * 12)]
+    scores, _ = molecule_log_likelihoods(rows, [a], {"a": ["A"]})
+    assert scores[("L1", "one")].unknown < scores[("L1", "one")]["A"]
+    assert scores[("L1", "many")].unknown > scores[("L1", "many")]["A"]
+
+
+def test_divergence_beyond_the_error_ceiling_is_not_sequencing_error():
+    a = context("a", 12)
+    reads = [alignment(a, molecule=f"m{index}", cs="*ac:5" * 6) for index in range(20)]
+    lenient, estimated = molecule_log_likelihoods(reads, [a], {"a": ["A"]})
+    strict, credited = molecule_log_likelihoods(reads, [a], {"a": ["A"]}, error_ceiling=0.01)
+    assert sum(estimated.values()) > 0.1 and sum(credited.values()) < 0.011
+    # Left to itself the sample explains its own divergence as sequencing error.
+    assert all(row.unknown < row["A"] for row in lenient.values())
+    assert all(row.unknown > row["A"] for row in strict.values())
+
+
+def test_a_read_sharing_only_a_short_stretch_with_a_locus_is_not_scored():
+    a = context("a")
+    stray = alignment(a, end=8, cs=":8", cigar="8=30S")
+    assert not molecule_log_likelihoods([stray], [a], {"a": ["A"]})[0]
+    # The same bases at the end of a read that runs off the product are evidence.
+    edge = alignment(a, end=8, cs=":8", cigar="30S8=")
+    assert molecule_log_likelihoods([edge], [a], {"a": ["A"]})[0]
+
+
+def test_a_read_reaching_a_flank_on_one_reference_is_scored_on_all():
+    a = context("a")
+    shifted = CandidateContext("b", "L1", a.sequence, 4, 2, 2, 10, "AC", "TGCATG")
+    rows = [alignment(a, end=8, cs=":8"), alignment(shifted, end=8, cs=":8")]
+    scores, _ = molecule_log_likelihoods(rows, [a, shifted], {"a": ["A"], "b": ["B"]})
+    assert set(scores[("L1", "m1")].candidates) == {"a", "b"}
+
+
+def test_one_poorly_explained_molecule_cannot_sink_a_reference():
+    scores = {("L1", f"m{index}"): {"A": 0.0, "B": -3.0, UNKNOWN: -6.0} for index in range(5)}
+    scores[("L2", "stray")] = {"A": -200.0, "B": 0.0, UNKNOWN: -6.0}
+    groups, _ = classify_molecules(scores, ["A", "B"])
+    assert groups[0]["references"] == ["A"]
+
+
 def test_cross_locus_mapping_ties_do_not_duplicate_a_molecule():
     a, b = context("a"), context("b", locus="L2")
     scores, _ = molecule_log_likelihoods([alignment(a), alignment(b)], [a, b], {"a": ["A"], "b": ["B"]})

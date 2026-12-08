@@ -158,6 +158,8 @@ def test_dropout_is_reported(tmp_path):
     )
     easy_calls = {row["locus_id"]: row for row in read_tsv(result["calls"])}
     assert {row["status"] for row in easy_calls.values()} == {"NOT_FOUND"}
+    # Long reads of unstated technology are ONT (minimap2 lr:hq), not HiFi.
+    assert {row["technology"] for row in read_tsv(result["common_locus_calls"])} == {"ont-hq"}
     assert easy_calls["VNTR_01"]["present"] == "no"
     for row in easy_calls.values():
         assert row["repeat_count"] == "" and row["predicted_repeat_count"] == ""

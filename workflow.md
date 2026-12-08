@@ -190,7 +190,8 @@ flowchart TD
    `qc_summary.tsv`. Defaults keep 50–100,000-base reads with mean Q15.
 2. **Map and measure.** Map once to the observed loci. CIGAR coordinates
    constrain flank searches. `--read-technology ont`, `ont-hq` or `hifi` selects
-   the preset; `--recruitment-preset` overrides it.
+   the preset (`ont-hq`, minimap2 `lr:hq`, when not given); `--recruitment-preset`
+   overrides it. An alignment needs the score of 20 matching bases to be kept.
 3. **Rescue.** Reads without a measured complete product enter whole-read Sassy
    PCR (`primer_rescue.fasta.gz`, `in_silico_pcr/`).
 4. **Rebuild and size** as in the shared steps above.

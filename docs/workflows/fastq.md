@@ -36,6 +36,12 @@ Identical sequences within a locus share one target and keep all source
 reference IDs. The target FASTA, metadata and provenance are written under
 `candidate_mapping/`.
 
+Long reads are mapped with the `lr:hq` preset (`--read-technology ont-hq`)
+unless `--read-technology` names `ont` (`map-ont`) or `hifi` (`map-hifi`). An
+alignment is kept only if it reaches the score of 20 matching bases. Shorter
+matches are what most reads of a whole genome share with some locus by chance,
+and they carry no locus evidence.
+
 Each mapped read is cut to its locus window and measured with the shared
 product parser. A read containing both primers is a *complete product*. Long
 reads without a complete product also go through Sassy whole-read primer

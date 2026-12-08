@@ -27,19 +27,42 @@ repeat-count tables remain unchanged; reference-relative mismatch counts, CIGARs
 and repeat differences are retained in `assembly_reference_evidence.tsv`, with
 query sequences in `query_amplicons.fasta`, under `classification/`.
 
+FASTQ classification scores the molecules that allele calling recruited to a
+locus (90% identity and 21 aligned flank bases). A read is scored at a locus
+when, on at least one of its references, it aligns six bases outside the repeat
+and aligns more bases than it leaves clipped where the reference still had
+sequence. A read that only shares a short stretch with a locus came from
+elsewhere in the genome and is not evidence about the locus's references.
+
+The repeat interval of an observed product comes from the panel's flank
+sequences when it has them. A panel that gives only the repeat-unit length,
+expected product size and nominal units keeps the nominal product's flank
+lengths in every observed product; the repeat takes the rest, so alleles of
+different lengths differ in the repeat and not in the flanks.
+
 For each retained alignment:
 
 - Mismatches, including repeat substitutions, and indels outside the repeat
   interval contribute sequence-error terms. Error rates are estimated from the
-  best alignment per read using pseudocounts and bounds, not from MAPQ.
-- At least six aligned bases outside the repeat are required. Alignments that
-  leave more nonrepeat sequence unexplained than the competing alignments are
-  penalized for that deficit.
+  best alignment per read using pseudocounts, not from MAPQ. They are credited
+  only up to a ceiling on total per-base error for the input type: 0.1% for
+  assemblies, 0.5% for Illumina and HiFi, 5% for accurate ONT (`ont-hq`) and
+  15% for noisy ONT (`ont`). Differences beyond the ceiling count against the
+  reference instead of being explained away as sequencing error.
+- Read bases clipped where a reference still had sequence are unexplained by
+  that reference. It is penalized for each such base beyond the fewest that
+  any reference of the locus leaves.
 - The net indel length inside the repeat interval is excluded from the sequence-gap term; opposing indels with no net length change still contribute sequence errors.
-  When the alignment spans the repeat with at least three flanking bases on
-  each side, the net repeat-length difference contributes
-  `-abs(repeat_delta) / classification_repeat_scale` to the log score.
-  When independent molecule measurement resolves the count, its difference
+  The net repeat-length difference contributes
+  `-abs(repeat_delta) / classification_repeat_scale` to the log score. This
+  also holds for a read that ends inside the repeat: the units it shows beyond
+  those a reference holds are a lower bound on their difference.
+- A reference of another repeat length aligns the read with a gap, and the
+  gap can swallow the read's own errors. Inside the repeat, such a reference
+  is scored no better than the best reference that fits the read without a
+  gap of half a unit or more. When no reference has the read's repeat length,
+  the scores are left as aligned.
+- When independent molecule measurement resolves the count, its difference
   from the reference allele replaces the alignment-derived repeat delta. This
   also lets a resolved merged fragment inform classification when each mate
   covers only part of the repeat. Partial coverage and paired geometry alone
@@ -58,17 +81,34 @@ different taxa remain taxonomically ambiguous.
 `--sample-mode metagenome` runs weighted EM over those components. One component
 fraction is shared across loci. EM alternates normalized molecule assignments
 and fraction updates until fractions change by less than `1e-8`, with a limit
-of 500 iterations. The objective history and convergence status are recorded.
+of 500 iterations. The fit counts as converged once its last iteration improves
+the objective by less than `1e-6` per effective molecule; small fractions
+shared among near-identical references keep draining slowly after that. The
+objective history and convergence status are recorded.
 These depth-capped fractions describe the retained marker evidence; they are
 **not estimates of organism abundance** without a locus sampling/copy-number
 model. The historical default sample mode remains `metagenome`; use
 `--sample-mode isolate` when one source is expected. Assemblies use isolate mode.
 
-An explicit unclassified component has log score `-max(4, 0.1 * aligned_flank_bases)`
-per molecule. An unreported reference alignment receives the molecule's lowest
-reported score minus eight. These are provisional background/floor settings,
-not calibrated novel-taxon probabilities. The error-rate pseudocounts are 100
-matches and one of each error class, bounded to `[1e-4, 0.25]`.
+An explicit unclassified component reads each molecule as coming from a
+sequence 5% diverged, per base, from its best-scoring reference. Relative to
+that reference's alignment, each error costs `log(1 + 0.05 / error_rate)` less
+and the aligned bases cost `max(4, 0.05 * aligned_bases)` more; repeat-length
+and clipping penalties do not apply. A molecule is therefore unclassified when
+its errors are too dense for the credited error rate (about 1.5% of bases for
+Illumina-quality reads, about 4% at a 2% error rate), or when every reference
+differs from it by more repeat units than the aligned-base cost left after its
+errors: 7.5 units for an error-free 150-base read at the default repeat scale.
+
+An unreported reference alignment receives the molecule's lowest reported
+score minus eight, and no reference scores a molecule lower than eight below
+its unclassified score: one poorly explained molecule costs a reference no more
+than a missing locus. These are provisional background/floor settings, not
+calibrated novel-taxon probabilities. In simulated Illumina isolates, a strain
+1% diverged from its closest reference was still attributed to it, 2% left 30%
+of the molecules unclassified in metagenome mode, and 3% left 78%. Noisy long
+reads separate near neighbours less sharply. The error-rate pseudocounts are
+100 matches and one of each error class; each class is at least `1e-4`.
 
 ## Coverage and interpretation
 
@@ -152,7 +192,9 @@ repeat-profile trees. Reference builds and typing do not invoke sequence-tree to
 
 Regression tests cover repeat-length-only differences, sequence errors,
 partially observed repeats, paired molecules, duplicate references, cross-locus
-ambiguity, a monotone EM objective, no-match evidence and Newick output. An
+ambiguity, a monotone EM objective, no-match evidence and Newick output. They
+also cover repeat-length gaps that hide read errors, reads that only share a
+short stretch with a locus, single outlier molecules and the error ceiling. An
 optional real-minimap2 test checks synthetic isolates at one and three molecules
 per locus and a known 70:30 mixture. These checks verify implementation behavior;
 they do not replace held-out, taxon-specific validation across sequencing

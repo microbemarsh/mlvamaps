@@ -6,7 +6,7 @@ dependencies:
   - python>=3.12
   - pip
   - setuptools>=68
-  - minimap2
+  - minimap2>=2.27
   - sassy>=0.2.2
   - deacon
   - ncbi-datasets-cli

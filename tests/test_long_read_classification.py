@@ -68,9 +68,10 @@ def test_classification_enables_multiple_loci_only_for_long_reads(tmp_path, monk
     original = mapping_classification.molecule_log_likelihoods
     selected = []
 
-    def record_option(alignments, contexts, members, repeat_scale=1, measured_repeats=None, allow_multi_locus=False):
+    def record_option(alignments, contexts, members, repeat_scale=1, measured_repeats=None, allow_multi_locus=False,
+                      error_ceiling=0.25):
         selected.append(allow_multi_locus)
-        return original(alignments, contexts, members, repeat_scale, measured_repeats, allow_multi_locus)
+        return original(alignments, contexts, members, repeat_scale, measured_repeats, allow_multi_locus, error_ceiling)
 
     monkeypatch.setattr(mapping_classification, "molecule_log_likelihoods", record_option)
     mapping_classification.run_mapping_classification(

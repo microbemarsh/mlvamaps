@@ -250,10 +250,11 @@ def run_call(
                 yield read
         write_fastq(observed_reads(), outdir_path / "filtered_reads.fastq.gz")
 
+        # Long reads of unstated technology are mapped as accurate ONT (lr:hq).
         preset = {
             "map-ont": "ont", "ont": "ont", "lr:hq": "ont-hq",
             "map-hifi": "hifi", "hifi": "hifi",
-        }.get(str(recruitment_preset or "").lower(), "hifi")
+        }.get(str(recruitment_preset or "").lower(), "ont-hq")
         # Observed-reference alignments are shared with reference classification.
         reference_alignments = []
         molecule_calls = {}

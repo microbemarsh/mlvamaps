@@ -25,9 +25,12 @@ PRESETS: dict[str, tuple[str, ...]] = {
     # MLVA contexts are much shorter than genomes. The trailing seed/chaining
     # overrides retain the technology scoring model while permitting short
     # primer-bounded molecules to align competitively.
-    "ont": ("-x", "map-ont", "-k", "9", "-w", "5", "-m", "10", "-s", "10", "-n", "2"),
-    "ont-hq": ("-x", "lr:hq", "-k", "11", "-w", "5", "-m", "10", "-s", "10", "-n", "2"),
-    "hifi": ("-x", "map-hifi", "-k", "11", "-w", "5", "-m", "10", "-s", "10", "-n", "2"),
+    # -s is the score of 20 matching bases under each preset, as for short
+    # reads. Below that, most genomic reads share a seed with some locus by
+    # chance, and each such read costs one alignment per allele of that locus.
+    "ont": ("-x", "map-ont", "-k", "9", "-w", "5", "-m", "10", "-s", "40", "-n", "2"),
+    "ont-hq": ("-x", "lr:hq", "-k", "11", "-w", "5", "-m", "10", "-s", "40", "-n", "2"),
+    "hifi": ("-x", "map-hifi", "-k", "11", "-w", "5", "-m", "10", "-s", "20", "-n", "2"),
 }
 
 # Index parameters are deliberately technology-specific even though both
@@ -155,6 +158,8 @@ def parse_candidate_alignments(
     query_reads=None,
 ) -> list[CandidateAlignment]:
     context_by_id = {context.candidate_id: context for context in contexts}
+    # ponytail: every alignment is held at once, one per read at a locus and
+    # allele of that locus; cap reads per locus if deep samples outgrow memory.
     rows: list[CandidateAlignment] = []
     @lru_cache(maxsize=8)
     def original_read(name, reverse):
@@ -163,6 +168,15 @@ def parse_candidate_alignments(
             raise ValueError(f"Mapped read {name!r} is missing from the input spool")
         return ((revcomp(read.sequence), read.quality[::-1] if read.quality else None)
                 if reverse else (read.sequence, read.quality))
+
+    @lru_cache(maxsize=256)
+    def window(name, reverse, start, end):
+        # A read meets most alleles of its locus over the same bases, so its
+        # alignments share one copy of them instead of one copy per allele.
+        sequence, quality = original_read(name, reverse)
+        local, local_quality = sequence[start:end], quality[start:end] if quality else None
+        return ((revcomp(local), local_quality[::-1] if local_quality else local_quality)
+                if reverse else (local, local_quality))
     with pysam.AlignmentFile(str(sam_path), "r") as sam:
         for alignment in sam.fetch(until_eof=True):
             if (unmapped_mates is not None and alignment.is_unmapped and alignment.is_paired
@@ -241,10 +255,8 @@ def parse_candidate_alignments(
                         cigar.append(f"{retained}{operation}")
                     if operation in "MIS=X":
                         query += length
-                local = sequence[start:end]
-                local_quality = quality[start:end] if quality else None
-                rows[-1] = replace(row, query_sequence=revcomp(local) if row.reverse else local,
-                    query_quality=local_quality[::-1] if row.reverse and local_quality else local_quality,
+                local, local_quality = window(row.read_id, row.reverse, start, end)
+                rows[-1] = replace(row, query_sequence=local, query_quality=local_quality,
                     query_start=first - start, query_end=last - start, cigar="".join(cigar), query_offset=start,
                     query_length=len(sequence))
     if query_reads is not None:
