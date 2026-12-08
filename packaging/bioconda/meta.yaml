@@ -7,7 +7,7 @@ package:
 
 source:
   url: https://github.com/microbemarsh/mlvamaps/archive/refs/tags/v{{ version }}.tar.gz
-  sha256: REPLACE_WITH_RELEASE_TARBALL_SHA256
+  sha256: a6b880b6b964cddc3eff8bc63483d00f02cf430a8afeb96e65e9dd7210ede705
 
 build:
   noarch: python
